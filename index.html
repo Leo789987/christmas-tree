@@ -122,7 +122,8 @@ const TL = (() => {
   E.wishText = E.wish + 0.15;
   E.cn1 = E.wish + 1.25;
   E.cn2 = E.wish + 2.15;
-  const duration = E.cn2 + 0.6 + 3.2;
+  E.cn3 = E.wish + 3.05;
+  const duration = E.cn3 + 0.6 + 3.2;
   return { keys, lineStart, lineEnd, E, duration };
 })();
 const E = TL.E;
@@ -930,7 +931,7 @@ function drawStarRays(t) {
 let CODE_PX = 15.5 * K;
 let CODE_FONT = CODE_PX + "px 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, 'Noto Sans Mono CJK SC', 'Noto Sans CJK SC', monospace";
 let CODE_X = 40 * K, CODE_Y = 34 * K, CODE_LH = 25 * K;
-let GREET = { gx: 1046 * K + 62, y1: 292 * K, yDiv: 338 * K, y2: 378 * K, y3: 420 * K, title: 50 * K, cn: 25 * K, scale: 1 };
+let GREET = { gx: 1046 * K + 62, y1: 274 * K, yDiv: 320 * K, y2: 360 * K, y3: 402 * K, y4: 450 * K, title: 50 * K, cn: 25 * K, scale: 1 };
 const COL = { comment: '#7c8aa5', keyword: '#7de8ff', string: '#ffd97d', ident: '#f4f7fb', punct: '#9fb3c8', number: '#ffb703', plain: '#d6e2f0' };
 function tokenize(line) {
   if (line.startsWith('//')) return [{ text: line, kind: 'comment' }];
@@ -1042,6 +1043,22 @@ function drawGreeting(t) {
     ctx.fillStyle = '#e6f6ff';
     drawSpaced(c.text, gx, c.y + dy, 7 * K * gs);
   }
+  const a3 = smooth(prog(t, E.cn3, E.cn3 + 1.0));
+  if (a3 > 0) {
+    const dy3 = (1 - easeOutCubic(a3)) * 10 * K * gs;
+    const ded = '祝唐怡嘉圣诞快乐';
+    const dedPx = GREET.cn * 1.12;
+    ctx.globalAlpha = a3;
+    ctx.font = "600 " + dedPx + "px 'Noto Serif CJK SC', 'Noto Serif', serif";
+    ctx.shadowColor = 'rgba(255, 196, 96, ' + (0.9 * a3) + ')';
+    ctx.shadowBlur = 20 * K * gs;
+    const dg = ctx.createLinearGradient(gx - 160 * K * gs, 0, gx + 160 * K * gs, 0);
+    dg.addColorStop(0, '#ffe7a8'); dg.addColorStop(0.5, '#fff4d2'); dg.addColorStop(1, '#ffd27a');
+    ctx.fillStyle = dg;
+    drawSpaced(ded, gx, GREET.y4 + dy3, 6 * K * gs);
+    ctx.shadowBlur = 8 * K * gs;
+    drawSpaced(ded, gx, GREET.y4 + dy3, 6 * K * gs);
+  }
   ctx.restore();
   ctx.globalAlpha = 1; ctx.shadowBlur = 0;
 }
@@ -1102,7 +1119,7 @@ function applyLandscapeLayout() {
   CODE_PX = 15.5 * K;
   CODE_FONT = CODE_PX + "px 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, 'Noto Sans Mono CJK SC', 'Noto Sans CJK SC', monospace";
   CODE_X = 40 * K; CODE_Y = 34 * K; CODE_LH = 25 * K;
-  GREET = { gx: 1046 * K + 62, y1: 292 * K, yDiv: 338 * K, y2: 378 * K, y3: 420 * K, title: 50 * K, cn: 25 * K, scale: 1 };
+  GREET = { gx: 1046 * K + 62, y1: 274 * K, yDiv: 320 * K, y2: 360 * K, y3: 402 * K, y4: 450 * K, title: 50 * K, cn: 25 * K, scale: 1 };
   bgGrad = null;
 }
 function applyPortraitLayout(vw, vh) {
@@ -1146,11 +1163,12 @@ function applyPortraitLayout(vw, vh) {
     const k = (W - pad * 2) / merryW;
     GREET.title *= k; GREET.cn *= k; GREET.scale *= k;
   }
-  const greetH = GREET.title * 0.72 + GREET.cn * 3.3;
+  const greetH = GREET.title * 0.72 + GREET.cn * 5.05;
   const bottomPad = Math.max(pad, 58 / cssPerLogical); // leave room for Replay / Sound
   const greetBottom = H - bottomPad;
   GREET.gx = W * 0.5;
-  GREET.y3 = greetBottom - GREET.cn * 0.55;
+  GREET.y4 = greetBottom - GREET.cn * 0.62;
+  GREET.y3 = GREET.y4 - GREET.cn * 1.72;
   GREET.y2 = GREET.y3 - GREET.cn * 1.55;
   GREET.yDiv = GREET.y2 - GREET.cn * 1.45;
   GREET.y1 = GREET.yDiv - GREET.title * 0.62;
