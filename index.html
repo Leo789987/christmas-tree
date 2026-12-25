@@ -8,6 +8,7 @@
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #02040d; overflow: hidden; }
   #stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); cursor: pointer; }
   canvas { display: block; width: 100%; height: 100%; }
+  #stage canvas { position: absolute; left: 0; top: 0; }
   #ui { position: fixed; right: 18px; bottom: 16px; display: flex; gap: 8px; opacity: 0; transition: opacity .35s ease; font-family: 'JetBrains Mono', Consolas, monospace; }
   body:hover #ui { opacity: 0.85; }
   body.capture #ui { display: none !important; }
@@ -114,7 +115,7 @@
   else document.body.classList.add('intro-pending');
 })();
 </script>
-<div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
+<div id="stage"><canvas id="gl" width="1920" height="1080"></canvas><canvas id="c" width="1920" height="1080"></canvas></div>
 <audio id="bgm" src="bgm.mp3?v=7" preload="auto" loop playsinline webkit-playsinline></audio>
 <div id="ui"><button id="replay">↻ Replay</button><button id="sound">♪ 轻触开声</button></div>
 <script>
@@ -127,7 +128,16 @@ let BG = 1;      // background star/snow/aurora scale
 let PS = 1;      // scene projection scale (portrait)
 let PSCALE = 1;  // particle sprite scale currently in effect // K: scale factor relative to the 1280x720 layout
 const canvas = document.getElementById('c');
-const ctx = canvas.getContext('2d', { alpha: false });
+const glCanvas = document.getElementById('gl');
+let gl = null;
+{
+  const q0 = new URLSearchParams(location.search);
+  const opts = { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: q0.get('capture') === '1', powerPreference: 'high-performance' };
+  if (q0.get('nogl') !== '1') { try { gl = glCanvas.getContext('webgl', opts) || glCanvas.getContext('experimental-webgl', opts); } catch (e) { gl = null; } }
+}
+let USE_GL = !!gl;
+const ctx = canvas.getContext('2d', { alpha: USE_GL });
+if (!USE_GL) glCanvas.style.display = 'none';
 const params = new URLSearchParams(location.search);
 const CAPTURE = params.get('capture') === '1';
 if (CAPTURE) document.body.classList.add('capture');
@@ -165,8 +175,8 @@ const LINES = [
   "// Dec 25 · Silent Night",
   "const sky = new WinterSky({ snow: true });",
   "const spark = sky.ignite('gold');",
-  "await spark.ascend({ helix: 2 });",
-  "const frost = spark.bloom();",
+  "await spark.spiral({ twins: 2 });",
+  "const frost = twins.collide();",
   "const pine = await Pine.sculpt(frost);",
   "await pine.drape('golden-garland');",
   "pine.crown = star(frost, 8);",
@@ -229,43 +239,12 @@ window.__timeline = {
 };
 
 
-// ------------------------------------------------------------------ WebGL particle engine (fine pinpoint stardust)
-const glCanvas = document.createElement('canvas');
-let gl = null;
-try {
-  gl = glCanvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, preserveDrawingBuffer: true })
-    || glCanvas.getContext('experimental-webgl', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
-} catch (e) { gl = null; }
-let USE_GL = !!gl;
-let glProg, glBuf, locPos, locSize, locCol, locRes, locSharp;
-if (USE_GL) try {
-  const vs = 'attribute vec2 aPos; attribute float aSize; attribute vec4 aCol; uniform vec2 uRes; varying vec4 vCol;' +
-    'void main(){ vec2 c = aPos / uRes * 2.0 - 1.0; gl_Position = vec4(c.x, -c.y, 0.0, 1.0); gl_PointSize = aSize; vCol = aCol; }';
-  const fs = 'precision mediump float; varying vec4 vCol; uniform float uSharp;' +
-    'void main(){ vec2 p = gl_PointCoord - 0.5; float r = length(p) * 2.0; if (r > 1.0) discard;' +
-    ' float core = exp(-r * r * uSharp);' +            // small bright core, kept crisp
-    ' float halo = exp(-r * r * 2.4) * 0.20;' +        // silkier, wider luminous halo
-    ' float edge = smoothstep(1.0, 0.62, r);' +
-    ' float a = (core * 1.05 + halo) * edge * vCol.a;' +
-    ' gl_FragColor = vec4(vCol.rgb * a, a); }';
-  const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-  glProg = gl.createProgram();
-  gl.attachShader(glProg, mk(gl.VERTEX_SHADER, vs)); gl.attachShader(glProg, mk(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(glProg);
-  gl.useProgram(glProg);
-  glBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, glBuf);
-  locPos = gl.getAttribLocation(glProg, 'aPos'); locSize = gl.getAttribLocation(glProg, 'aSize'); locCol = gl.getAttribLocation(glProg, 'aCol');
-  locRes = gl.getUniformLocation(glProg, 'uRes'); locSharp = gl.getUniformLocation(glProg, 'uSharp');
-  gl.enableVertexAttribArray(locPos); gl.enableVertexAttribArray(locSize); gl.enableVertexAttribArray(locCol);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.disable(gl.DEPTH_TEST);
-  if (!gl.getProgramParameter(glProg, gl.LINK_STATUS)) throw new Error('link failed');
-  glCanvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); USE_GL = false; window.__renderer = 'canvas2d'; }, false);
-} catch (e) { USE_GL = false; gl = null; }
+// ------------------------------------------------------------------ Canvas2D fallback particle buffer (only used when WebGL is unavailable)
 const STRIDE = 7;
 const MAXP = 120000;
 const PBUF = new Float32Array(MAXP * STRIDE);
 let PN = 0;
 let RS = 1; // device pixels per logical pixel
-// push a particle at logical screen coords; size = sprite diameter in logical px (1080p)
 function pushPx(x, y, size, col, alpha) {
   if (alpha <= 0.004 || PN >= MAXP) return;
   const i = PN * STRIDE;
@@ -273,30 +252,10 @@ function pushPx(x, y, size, col, alpha) {
   PBUF[i + 3] = col[0] / 255; PBUF[i + 4] = col[1] / 255; PBUF[i + 5] = col[2] / 255; PBUF[i + 6] = Math.min(alpha, 2.6);
   PN++;
 }
-function flushParticles() {
-  if (!USE_GL) { flushParticles2D(); return; }
-  gl.viewport(0, 0, glCanvas.width, glCanvas.height);
-  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.useProgram(glProg);
-  gl.uniform2f(locRes, glCanvas.width, glCanvas.height);
-  gl.uniform1f(locSharp, 11.0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, glBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, PBUF.subarray(0, PN * STRIDE), gl.DYNAMIC_DRAW);
-  const B = STRIDE * 4;
-  gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, B, 0);
-  gl.vertexAttribPointer(locSize, 1, gl.FLOAT, false, B, 8);
-  gl.vertexAttribPointer(locCol, 4, gl.FLOAT, false, B, 12);
-  gl.drawArrays(gl.POINTS, 0, PN);
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = 1;
-  ctx.drawImage(glCanvas, 0, 0);
-  ctx.globalCompositeOperation = 'source-over';
-  window.__particleCount = PN;
-  window.__glErr = gl.getError();
-  PN = 0;
-}
+function flushParticles() { window.__particleCount = PN; flushParticles2D(); }
 // Canvas2D fallback: tiny crisp dots
 function flushParticles2D() {
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'lighter';
   for (let k = 0; k < PN; k++) {
     const i = k * STRIDE, s = PBUF[i + 2] * 0.5;
@@ -305,6 +264,7 @@ function flushParticles2D() {
     ctx.beginPath(); ctx.arc(PBUF[i], PBUF[i + 1], Math.max(0.6, s * 0.45), 0, TAU); ctx.fill();
   }
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  ctx.restore();
   PN = 0;
 }
 
@@ -442,6 +402,17 @@ const tree = (() => {
     const warm = r() < 0.32;
     mk({ x: Math.cos(th) * rr, y, z: Math.sin(th) * rr, ci: 13, size: 1.9 + r() * 1.6, tw: 1.8 + r() * 3.4, bright: 1.25, kind: 'spark', warm, rf: rr / Math.max(R, 1e-3) });
   }
+  // warm fairy lights glowing inside the canopy (extra depth layer)
+  for (let k = 0; k < 950; k++) {
+    const th = r() * TAU;
+    const h = 0.05 + Math.pow(r(), 0.9) * 0.86;
+    const y = h * TREE_H;
+    const R = envelope(y) * boughSwell(y, th, ph);
+    const rr = R * (0.60 + r() * 0.34);
+    const c = r();
+    const col = c < 0.52 ? C.champHi : (c < 0.72 ? C.warmamber : (c < 0.87 ? C.ice : C.ruby));
+    mk({ x: Math.cos(th) * rr, y, z: Math.sin(th) * rr, size: 2.8 + r() * 2.2, tw: 0.8 + r() * 1.6, bright: 1.0 + r() * 0.6, kind: 'fairy', col });
+  }
   // inner luminous core (subtle)
   for (let i = 0; i < 420; i++) {
     const y = r() * 2.8, th = r() * TAU, rr = r() * 0.16 * (1 - y / 3.2);
@@ -480,21 +451,27 @@ const frostRing = (() => {
   }
   return P;
 })();
+const GTURNS = 3.6;
 const garland = (() => {
+  // two luminous golden strands (offset by half a turn), each a silky 3-thread ribbon wrapped in stardust
   const r = mulberry32(91), P = [];
-  const N = 1500, turns = 4.2;
-  for (let i = 0; i < N; i++) {
+  const N = 1250;
+  for (let st = 0; st < 2; st++) for (let i = 0; i < N; i++) {
     const s = i / (N - 1);
     const y = 0.06 + s * 2.78;
-    const th = s * turns * TAU + 0.6;
-    const R = treeRadiusAt(y) * 1.06 + 0.04;
-    // silky ribbon: 3 fine strands twisted together
+    const th = s * GTURNS * TAU + 0.6 + st * Math.PI;
+    const R = treeRadiusAt(y) * 1.06 + 0.045;
     for (let k = 0; k < 3; k++) {
-      const twist = s * 60 + k * TAU / 3;
-      const off = 0.018;
+      const twist = s * 54 + k * TAU / 3 + st;
+      const off = 0.017;
       const yy = y + Math.sin(twist) * off + (r() - 0.5) * 0.006;
       const RR = R + Math.cos(twist) * off + (r() - 0.5) * 0.008;
-      P.push({ s, x: Math.cos(th) * RR, y: yy, z: Math.sin(th) * RR, size: 1.9 + r() * 1.1, ph: r() * TAU, tw: 1.2 + r() * 2.4, gl: r(), strand: k });
+      P.push({ s, x: Math.cos(th) * RR, y: yy, z: Math.sin(th) * RR, size: 1.9 + r() * 1.1, ph: r() * TAU, tw: 1.2 + r() * 2.4, gl: r(), strand: st * 3 + k, st, dust: false });
+    }
+    if (r() < 0.62) {
+      const a = r() * TAU, d = 0.03 + r() * 0.075;
+      const RR = R + Math.cos(a) * d;
+      P.push({ s, x: Math.cos(th) * RR, y: y + Math.sin(a) * d * 1.2, z: Math.sin(th) * RR, size: 1.6 + r() * 1.5, ph: r() * TAU, tw: 2 + r() * 3, gl: r(), strand: 1, st, dust: true });
     }
   }
   return P;
@@ -696,8 +673,8 @@ function collectGround(t) {
 function collectSpark(t) {
   const a = easeOutBack(prog(t, E.spark, E.spark + 0.7));
   if (a <= 0) return;
-  const fade = 1 - 0.75 * smooth(prog(t, E.ascend + 0.2, E.ascend + 1.2));
-  const gone = 1 - smooth(prog(t, E.bloom, E.bloom + 0.8));
+  const fade = 1;
+  const gone = 1 - smooth(prog(t, E.ascend - 0.05, E.ascend + 0.6));
   const pulse = 1 + 0.12 * Math.sin(t * 5.0) + 0.06 * Math.sin(t * 8.3);
   const x = TREE_X, y = SPARK_Y, z = 0;
   const base = a * (0.25 + 0.75 * fade * gone);
@@ -717,75 +694,43 @@ function collectSpark(t) {
   }
 }
 
-// helix
-const HELIX_Y0 = SPARK_Y, HELIX_Y1 = 3.35;
-function helixPoint(u, strand) {
-  const turns = 3.0;
-  const uc = Math.min(u, 1);
-  let th = uc * turns * TAU + strand * Math.PI + 0.4;
-  let rad = 0.42 * Math.sin(Math.PI * clamp(0.12 + 0.88 * uc)) + 0.08;
-  let y = lerp(HELIX_Y0, HELIX_Y1, uc);
-  if (u > 1) {
-    // keep swirling in a living vortex at the apex instead of freezing
-    const extra = u - 1;
-    th += extra * turns * TAU;
-    const open = 1 - Math.exp(-extra * 2.4);
-    rad = 0.08 + 0.20 * open + 0.025 * Math.sin(extra * TAU * 1.7 + strand);
-    y = HELIX_Y1 + 0.045 * Math.sin(extra * TAU * 1.15 + strand * 0.8) * open;
-  }
-  return [TREE_X + Math.cos(th) * rad, y, Math.sin(th) * rad];
-}
-// climb arrives with leftover speed, then the path parameter keeps advancing
-function helixU(t) {
-  const climbEnd = E.ascendEnd - 0.15;
-  const D = climbEnd - E.ascend;
-  const k = 0.58; // blend toward linear so arrival speed is not zero
-  const p = (t - E.ascend) / D;
-  if (p <= 0) return 0;
-  if (p < 1) {
-    const sm = p * p * (3 - 2 * p);
-    return lerp(sm, p, k);
-  }
-  const endSlope = k; // d(u)/dp at p=1
-  return 1 + (p - 1) * endSlope;
+// twin orbs: they spiral upward while the orbit radius shrinks to 0 and the angular speed climbs,
+// until they collide at (TREE_X, Yc, 0) exactly at E.bloom (shared by the GPU shader and the 2D fallback)
+const Yc = 1.70;
+const ORB = { A: 9.5, EPS: 0.05, R0: 1.25 };
+function orbJS(tt, strand) {
+  const p = clamp((tt - E.ascend) / (E.bloom - E.ascend));
+  const u = p * (0.55 + 0.45 * p);
+  const th = ORB.A * Math.log((1 + ORB.EPS) / (1 - u + ORB.EPS)) + strand * Math.PI + 0.4;
+  const r = ORB.R0 * Math.pow(1 - u, 1.15) * (1 - Math.exp(-u * 22));
+  const y = lerp(SPARK_Y, Yc, 1 - Math.pow(1 - u, 1.7));
+  return [TREE_X + Math.cos(th) * r, y, Math.sin(th) * r, r];
 }
 function collectHelix(t) {
-  if (t < E.ascend) return;
-  const u = helixU(t);
-  const fadeOut = 1 - smooth(prog(t, E.bloom + 0.1, E.bloom + 0.9));
-  if (fadeOut <= 0) return;
-  const cols = [C.gold, C.ice];
-  const vis = 0.3 + 0.7 * Math.min(1, u * 8);
+  if (t < E.ascend || t >= E.bloom + 1.3) return;
+  const cols = [C.gold, C.ice], span = 0.6, N = 160;
   for (let s = 0; s < 2; s++) {
-    // silky trail: dense fine stream behind the head, with a faint secondary wisp
-    const trailLen = 0.42;
-    const N = 300;
     for (let i = 0; i < N; i++) {
-      const uu = u - (i / N) * trailLen;
-      if (uu < 0) break;
-      const p = helixPoint(uu, s);
-      const k = 1 - i / N;
-      const wob = Math.sin(i * 0.7 + s) * 0.006 * (1 - k);
-      pushWorld(p[0] + wob, p[1], p[2] - wob, 2.2 + 2.0 * k, cols[s], 1.25 * Math.pow(k, 1.3) * fadeOut * vis);
-      if (i % 2 === 0) {
-        const q = helixPoint(Math.max(0, uu - 0.004), s);
-        const spread = 0.012 + 0.05 * (1 - k);
-        pushWorld(q[0] + Math.sin(i * 1.3 + t) * spread, q[1] - (1 - k) * 0.05, q[2] + Math.cos(i * 1.1) * spread, 1.7, cols[s], 0.45 * k * k * fadeOut * vis);
-      }
+      const a = i / N, ti = t - a * span;
+      if (ti < E.ascend || ti >= E.bloom) continue;
+      const p = orbJS(ti, s), k = 1 - a;
+      pushWorld(p[0], p[1], p[2], 2.0 + 2.8 * k, cols[s], 1.3 * Math.pow(k, 1.3));
     }
-    // shed stardust drifting down from the head
-    const head = helixPoint(u, s);
-    for (let j = 0; j < 26; j++) {
-      const age = j / 26;
-      const uu = u - age * 0.10;
-      if (uu < 0) break;
-      const q = helixPoint(uu, s);
-      const ang = j * 2.4 + s;
-      pushWorld(q[0] + Math.cos(ang) * 0.05 * age * 2, q[1] - age * 0.16, q[2] + Math.sin(ang) * 0.05 * age * 2, 1.8, cols[s], 0.6 * (1 - age) * fadeOut * vis);
+    if (t < E.bloom) {
+      const h = orbJS(t, s);
+      halo(h[0], h[1], h[2], SPR_SOFT[s === 0 ? 'gold' : 'ice'], 0.24, 0.5);
+      pushWorld(h[0], h[1], h[2], 6.5, cols[s], 1);
+      pushWorld(h[0], h[1], h[2], 3.4, C.white, 1);
     }
-    halo(head[0], head[1], head[2], SPR_SOFT[s === 0 ? 'gold' : 'ice'], 0.22, 0.45 * fadeOut);
-    pushWorld(head[0], head[1], head[2], 6.0, cols[s], 1.0 * fadeOut);
-    pushWorld(head[0], head[1], head[2], 3.2, C.white, 1.0 * fadeOut);
+  }
+  const tau = t - E.bloom;
+  if (tau >= 0 && tau < 1.2) {
+    const f = 1 - smooth(tau / 1.2);
+    halo(TREE_X, Yc, 0, SPR.white, 0.2 + 1.0 * easeOutCubic(tau / 0.5), 1.2 * f);
+    halo(TREE_X, Yc, 0, SPR_SOFT.gold, 0.6 + 2.2 * easeOutCubic(tau), 0.5 * f);
+    const rr = 0.15 + 2.9 * easeOutCubic(tau / 1.1);
+    const p = project(TREE_X, Yc, 0);
+    for (let i = 0; i < 160; i++) { const th = i / 160 * TAU; pushPx(p.x + Math.cos(th) * rr * p.f, p.y + Math.sin(th) * rr * p.f, 2.4, C.ice, f * 0.9); }
   }
 }
 
@@ -797,14 +742,14 @@ function collectFrost(t) {
   const ringAlpha = (1 - 0.55 * treeFormed);
   const fl = prog(t, E.bloom, E.bloom + 0.8);
   if (fl < 1) {
-    halo(TREE_X, HELIX_Y1, 0, SPR.white, 0.2 + fl * 0.9, (1 - fl) * 0.8);
-    halo(TREE_X, HELIX_Y1, 0, SPR_SOFT.ice, 0.5 + fl * 1.6, (1 - fl) * 0.5);
+    halo(TREE_X, Yc, 0, SPR.white, 0.2 + fl * 0.9, (1 - fl) * 0.8);
+    halo(TREE_X, Yc, 0, SPR_SOFT.ice, 0.5 + fl * 1.6, (1 - fl) * 0.5);
   }
   for (const f of frostRing) {
     const th = f.a + t * f.spd + (1 - settle) * 2.2;
     const bx = TREE_X + Math.cos(f.ba) * f.burst * easeOutCubic(Math.min(1, b * 1.6));
     const bz = Math.sin(f.ba) * f.burst * easeOutCubic(Math.min(1, b * 1.6));
-    const by = HELIX_Y1 + f.by * easeOutCubic(Math.min(1, b * 1.6)) * 0.6;
+    const by = Yc + f.by * easeOutCubic(Math.min(1, b * 1.6)) * 0.75;
     const rx = TREE_X + Math.cos(th) * f.rad, rz = Math.sin(th) * f.rad, ry = f.y;
     const x = lerp(bx, rx, settle), y = lerp(by, ry, settle), z = lerp(bz, rz, settle);
     const gt = glitter(t, f.ph, f.tw, f.gl);
@@ -818,6 +763,7 @@ function collectTree(t) {
   if (t < E.sculpt) return;
   const spin = treeSpin(t);
   for (const p of tree) {
+    if (p.kind === 'fairy') continue;
     const q = prog(t, E.sculpt + p.delay * 2.2, E.sculpt + p.delay * 2.2 + 1.55);
     if (q <= 0) continue;
     const e = easeInOutCubic(q);
@@ -902,7 +848,7 @@ function collectGarland(t) {
     pushWorld(TREE_X + x, g.y, z, g.size * 1.2 * gt.s, col, 1.25 * born * gt.a * headGlow * (1 - 0.35 * g.s));
   }
   if (head < 1) {
-    const y = 0.06 + head * 2.78, th = head * 4.2 * TAU + 0.6, R = treeRadiusAt(y) * 1.06 + 0.04;
+    const y = 0.06 + head * 2.78, th = head * GTURNS * TAU + 0.6, R = treeRadiusAt(y) * 1.06 + 0.045;
     const [x, z] = rotY(Math.cos(th) * R, Math.sin(th) * R, spin);
     halo(TREE_X + x, y, z, SPR_SOFT.gold, 0.20, 0.7);
     pushWorld(TREE_X + x, y, z, 5.0, C.white, 1.0);
@@ -915,7 +861,7 @@ function collectGarland(t) {
     const fade = 1 - smooth(prog(t, E.crown + 0.45, E.crown + 1.25));
     if (fade > 0 && rise > 0) {
       const yTip = 0.06 + 2.78;
-      const thTip = 4.2 * TAU + 0.6;
+      const thTip = GTURNS * TAU + 0.6;
       const Rtip = treeRadiusAt(yTip) * 1.06 + 0.04;
       const N = 220;
       const span = 0.62;
@@ -1164,7 +1110,7 @@ function drawVignette() {
 }
 
 // ------------------------------------------------------------------ frame
-function render(t) {
+function render2D(t) {
   t = Math.max(0, t);
   setCamera(t);
   PN = 0;
@@ -1197,6 +1143,823 @@ function render(t) {
 }
 
 
+// ================================================================== v9 GPU engine
+// Every particle lives in a static VBO uploaded once at startup. Motion, morphing, 3D rotation/projection,
+// twinkle and size attenuation all run in vertex shaders; each frame only sends a few uniforms.
+const PC = {}; for (const k in PAL) PC[k] = hexRgb(PAL[k]).map(v => v / 255);
+PC.whiteHot = [1, 0.97, 0.9];
+const embers = (() => {
+  const r = mulberry32(211), P = [];
+  const cols = [C.champHi, C.gold, C.warmamber, C.amber, C.champ];
+  for (let i = 0; i < 560; i++) P.push({ a: r() * TAU, spread: r(), vy: 0.10 + r() * 0.26, seed: r(), ph: r() * TAU, fl: 0.8 + r() * 2.6, size: 2.2 + r() * 2.4, col: cols[Math.floor(r() * cols.length)] });
+  return P;
+})();
+const bokeh = (() => {
+  const r = mulberry32(241), P = [];
+  for (let i = 0; i < 26; i++) P.push({ x: r(), y: r(), ph: r() * TAU, sp: 0.15 + r() * 0.3, size: 70 + r() * 90, warm: r() < 0.45, vy: 4 + r() * 8 });
+  return P;
+})();
+let RSg = 1, glQ = 1;
+let GPU = null;
+try { GPU = (() => {
+  if (!USE_GL) return null;
+  const pk = (c) => c[0] * 65536 + c[1] * 256 + c[2];
+  let maxPt = 256;
+  try { const rg = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE); if (rg && rg[1]) maxPt = rg[1]; } catch (e) {}
+  const HDR = `
+precision highp float;
+attribute vec4 aP; attribute vec4 aQ; attribute vec4 aR; attribute vec4 aS; attribute vec4 aT;
+uniform float uT; uniform float uRS; uniform float uPS; uniform float uMaxPt; uniform float uTreeX;
+uniform vec2 uView; uniform vec4 uCam; uniform vec4 uProj;
+uniform vec4 uE; uniform vec4 uE2; uniform vec4 uE3;
+varying vec4 vCol; varying vec2 vFx;
+const float PI = 3.14159265; const float TAU = 6.2831853;
+vec3 unpack(float c) {
+  float r = floor(c / 65536.0); if (r * 65536.0 > c) r -= 1.0; if (c - r * 65536.0 >= 65536.0) r += 1.0;
+  float rem = c - r * 65536.0;
+  float g = floor(rem / 256.0); if (g * 256.0 > rem) g -= 1.0; if (rem - g * 256.0 >= 256.0) g += 1.0;
+  return vec3(r, g, rem - g * 256.0) / 255.0;
+}
+vec3 rotY(vec3 p, float a) { float c = cos(a), s = sin(a); return vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c); }
+vec4 proj(vec3 w) {
+  float x = w.x - uTreeX;
+  float x1 = x * uCam.x + w.z * uCam.y; float z1 = -x * uCam.y + w.z * uCam.x;
+  float y2 = w.y * uCam.z - z1 * uCam.w; float z2 = w.y * uCam.w + z1 * uCam.z;
+  float d = uProj.w + z2; float f = uProj.z / d;
+  return vec4(uProj.x + x1 * f, uProj.y - y2 * f, f, d);
+}
+void hide() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vCol = vec4(0.0); vFx = vec2(0.0); }
+void px(vec2 p, float size, vec3 col, float a, float flare, float soft) {
+  if (a <= 0.004) { hide(); return; }
+  gl_Position = vec4(p.x / uView.x * 2.0 - 1.0, 1.0 - p.y / uView.y * 2.0, 0.0, 1.0);
+  float s = max(1.6, size * uRS * uPS) * (1.0 + flare * 2.2);
+  gl_PointSize = min(s, uMaxPt);
+  vCol = vec4(col, min(a, 2.6)); vFx = vec2(flare, soft);
+}
+void pxw(vec4 pr, float size, vec3 col, float a, float flare) {
+  float persp = pr.z / (uProj.z / uProj.w) * 0.86;
+  float ds = clamp(1.18 - (pr.w - (uProj.w - 1.6)) * 0.11, 0.55, 1.15);
+  px(pr.xy, size * persp, col, a * ds, flare, 0.0);
+}
+void world(vec3 w, float size, vec3 col, float a, float flare) { pxw(proj(w), size, col, a, flare); }
+vec2 glitter(float t, float ph, float tw, float g) {
+  float base = 0.70 + 0.30 * sin(t * tw + ph);
+  float s = sin(t * (2.2 + g * 3.5) + ph * 3.1 + g * 20.0);
+  float gn = s > 0.93 ? (s - 0.93) / 0.07 : 0.0;
+  return vec2(base * (1.0 + gn * 1.3), 1.0 + gn * 0.55);
+}
+float flareOf(float t, float ph, float g) {
+  if (g < 0.8) return 0.0;
+  float s = sin(t * (0.7 + g * 1.2) + ph * 7.0);
+  return s > 0.965 ? (s - 0.965) / 0.035 : 0.0;
+}
+float sm(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
+float prog(float t, float a, float b) { return clamp((t - a) / (b - a), 0.0, 1.0); }
+float eoc(float x) { x = clamp(x, 0.0, 1.0); float m = 1.0 - x; return 1.0 - m * m * m; }
+float eoq(float x) { x = clamp(x, 0.0, 1.0); float m = 1.0 - x; return 1.0 - m * m * m * m * m; }
+float eio(float x) { x = clamp(x, 0.0, 1.0); if (x < 0.5) return 4.0 * x * x * x; float m = -2.0 * x + 2.0; return 1.0 - m * m * m / 2.0; }
+float eob(float x) { x = clamp(x, 0.0, 1.0); float m = x - 1.0; return 1.0 + 2.70158 * m * m * m + 1.70158 * m * m; }
+float env(float y) {
+  float h = clamp(y / 3.05, 0.0, 1.0); float t = 1.0 - h;
+  float R = 2.08 * pow(t, 0.62) * (1.0 + 0.14 * sin(PI * min(1.0, h * 1.15)));
+  R *= 0.90 + 0.10 * sm(h / 0.07);
+  return max(R, 0.05);
+}
+`;
+  const FS_PT = `
+precision mediump float;
+varying vec4 vCol; varying vec2 vFx;
+void main() {
+  vec2 p = gl_PointCoord - 0.5;
+  float r = length(p) * 2.0;
+  if (r > 1.0) discard;
+  float a;
+  if (vFx.y > 0.5) {
+    a = exp(-3.8 * r) * (1.0 - r * r);
+  } else {
+    float k = 1.0 + vFx.x * 2.2;
+    float rr = r * k;
+    float core = exp(-rr * rr * 11.0);
+    float halo = exp(-rr * rr * 2.4) * 0.2;
+    float edge = 1.0 - smoothstep(0.62, 1.0, rr);
+    a = (core * 1.05 + halo) * edge;
+    if (vFx.x > 0.0) {
+      vec2 d = abs(p) * 2.0;
+      float w = 30.0 * k * k;
+      float arm = exp(-d.y * d.y * w) * pow(max(0.0, 1.0 - d.x), 2.2) + exp(-d.x * d.x * w) * pow(max(0.0, 1.0 - d.y), 2.2);
+      vec2 e = vec2(d.x + d.y, abs(d.x - d.y)) * 0.70710678;
+      float arm2 = exp(-e.y * e.y * w * 1.6) * pow(max(0.0, 1.0 - e.x * 1.6), 2.4);
+      a += (arm * 0.95 + arm2 * 0.30 + exp(-r * r * 10.0) * 0.22) * vFx.x;
+    }
+  }
+  a *= vCol.a;
+  gl_FragColor = vec4(vCol.rgb * a, a);
+}
+`;
+  const VS = {};
+  VS.stars = `
+void main() {
+  if (uE.x <= 0.0) { hide(); return; }
+  float tw = 0.55 + 0.45 * sin(uT * aQ.x + aP.w);
+  float fl = aQ.w > 0.5 ? sm((tw - 0.78) / 0.22) * 0.85 : 0.0;
+  px(vec2(aP.x * uView.x, aP.y * uView.y), aP.z, unpack(aQ.z), uE.x * aQ.y * tw * 0.95, fl, 0.0);
+}`;
+  VS.snow = `
+void main() {
+  if (uE.x <= 0.0) { hide(); return; }
+  float BG = uE.y; float d = aP.z;
+  if (d > 1.2) { // dreamy out-of-focus bokeh
+    float HH = uView.y + 300.0 * BG;
+    float y = mod(aP.y * HH - uT * aQ.z * BG, HH) - 150.0 * BG;
+    float x = aP.x * uView.x + sin(uT * aQ.x + aP.w) * 30.0 * BG;
+    vec3 col = aQ.w > 0.5 ? vec3(1.0, 0.86, 0.6) : vec3(0.72, 0.9, 1.0);
+    float pulse = 0.6 + 0.4 * sin(uT * aQ.x * 2.0 + aP.w * 3.0);
+    px(vec2(x, y), aQ.y, col, uE.x * uE.z * 0.05 * pulse, 0.0, 1.0);
+    return;
+  }
+  float HH = uView.y + 90.0 * BG;
+  float y = mod(aP.y * HH + uT * aQ.z * BG, HH) - 45.0 * BG;
+  float x = aP.x * uView.x + sin(uT * aQ.x + aP.w) * aQ.w * BG;
+  vec3 col = vec3(0.906, 0.953, 0.973);
+  if (d > 0.72) px(vec2(x, y), aQ.y * 2.6 * 1.5 * 2.0, col, uE.x * 0.17 * (0.5 + 0.5 * d), 0.0, 1.0);
+  else px(vec2(x, y), 1.8 + d * 3.2, col, uE.x * 0.58 * (0.4 + 0.6 * d), 0.0, 0.0);
+}`;
+  VS.ground = `
+void main() {
+  if (uE.x <= 0.0) { hide(); return; }
+  float th = aP.x + uE.y;
+  vec2 g = glitter(uT, aQ.x, aQ.y, aQ.w);
+  world(vec3(uTreeX + cos(th) * aP.y, aP.z, sin(th) * aP.y), aP.w * g.y, unpack(aQ.z), uE.x * 0.8 * g.x, flareOf(uT, aQ.x, aQ.w) * 0.6);
+}`;
+  // bloom disk: sparks hurled out of the collision point, then swirling down into the aurora disk
+  VS.frost = `
+void main() {
+  float t = uT;
+  float b = uE2.x, settle = uE2.y, be = uE2.z;
+  float th = aP.x + t * aQ.w + (1.0 - settle) * 2.2;
+  vec3 bp = vec3(uTreeX + cos(aR.y) * aR.x * 1.45 * be, uE.y + aR.z * be * 0.75, sin(aR.y) * aR.x * 1.45 * be);
+  vec3 rp = vec3(uTreeX + cos(th) * aP.y, aP.z, sin(th) * aP.y);
+  vec3 w = mix(bp, rp, settle);
+  vec2 g = glitter(t, aQ.x, aQ.y, aQ.z);
+  float hot = 1.0 - sm(b * 2.6);
+  vec3 col = mix(unpack(aR.w), vec3(1.0, 0.96, 0.86), hot * 0.65);
+  world(w, aP.w * g.y * (1.0 + 0.5 * hot), col, uE.w * uE.z * 1.35 * g.x * (1.0 + 0.8 * hot), flareOf(t, aQ.x, aQ.z) * 0.7);
+}`;
+  // radial starburst of diamond sparks at the collision (5 samples per spark = silky streaks)
+  VS.burst = `
+void main() {
+  float j = aQ.w;
+  float tau = uT - uE.x - aR.w - j * 0.011;
+  if (tau < 0.0 || tau > aQ.x) { hide(); return; }
+  float k = 2.6;
+  float d = aP.w * (1.0 - exp(-k * tau)) / k;
+  vec3 dir = rotY(aP.xyz, tau * 0.55);
+  vec3 w = vec3(uTreeX, uE.y, 0.0) + dir * d + vec3(0.0, -0.22 * tau * tau, 0.0);
+  float life = 1.0 - tau / aQ.x;
+  float fk = 0.78 + 0.22 * sin(uT * 37.0 + aQ.z * 11.0);
+  float a = pow(life, 1.2) * (1.0 - j * 0.12) * 2.3 * fk;
+  vec3 col = mix(unpack(aR.x), vec3(1.0), (1.0 - sm(tau / 0.35)) * 0.7);
+  float sz = aQ.y * (1.0 - j * 0.10) * (0.7 + 0.8 * life);
+  float fl = (j < 0.5 && aR.y > 0.5) ? life * 0.95 : 0.0;
+  world(w, sz, col, a, fl);
+}`;
+  // twin orbs: spiral up while the orbit radius shrinks to 0 and the angular speed climbs, until they collide
+  VS.helix = `
+vec3 orb(float tt, float s) {
+  float p = clamp((tt - uE.x) / (uE.y - uE.x), 0.0, 1.0);
+  float u = p * (0.55 + 0.45 * p);
+  float th = uE2.y * log((1.0 + uE2.z) / (1.0 - u + uE2.z)) + s * PI + 0.4;
+  float r = uE2.w * pow(1.0 - u, 1.15) * (1.0 - exp(-u * 22.0));
+  float y = mix(uE2.x, uE.z, 1.0 - pow(1.0 - u, 1.7));
+  return vec3(uTreeX + cos(th) * r, y, sin(th) * r);
+}
+void main() {
+  float s = aP.x, a = aP.y, kind = aP.z;
+  vec3 cs = s < 0.5 ? vec3(0.965, 0.851, 0.541) : vec3(0.718, 0.902, 0.957);
+  float t = uT, boost = uE3.x;
+  if (kind < 0.5) {
+    float ti = t - a * uE.w;
+    if (ti < uE.x || ti >= uE.y) { hide(); return; }
+    float k = 1.0 - a;
+    vec3 w = orb(ti, s);
+    float wob = sin(a * 300.0 + s) * 0.006 * a; w.x += wob; w.z -= wob;
+    world(w, 2.3 + 3.4 * k, mix(cs, vec3(1.0), pow(k, 6.0) * 0.6), 1.55 * pow(k, 1.15) * boost, 0.0);
+  } else if (kind < 1.5) {
+    float ti = t - a * uE.w * 0.85;
+    if (ti < uE.x || ti >= uE.y) { hide(); return; }
+    float k = 1.0 - a;
+    vec3 w = orb(ti, s) + aQ.xyz * (0.014 + 0.10 * a) + vec3(0.0, -a * 0.10, 0.0);
+    world(w, 1.9, mix(cs, vec3(1.0), 0.25), 0.65 * k * k * boost, 0.0);
+  } else if (kind < 2.5) {
+    float ti = t - a * 1.2;
+    if (ti < uE.x || ti >= uE.y) { hide(); return; }
+    vec3 w = orb(ti, s) + aQ.xyz * a * 0.24 + vec3(0.0, -a * a * 0.4, 0.0);
+    float tw = 0.6 + 0.4 * sin(t * 9.0 + aQ.w);
+    world(w, 1.8, cs, 0.6 * (1.0 - a) * tw, flareOf(t * 3.0, aQ.w, 0.9) * 0.5 * (1.0 - a));
+  } else if (kind > 4.5) {
+    float ti = t - a * uE.w * 0.7;
+    if (ti < uE.x || ti >= uE.y) { hide(); return; }
+    float k = 1.0 - a;
+    vec4 pr = proj(orb(ti, s));
+    float persp = pr.z / (uProj.z / uProj.w) * 0.86;
+    px(pr.xy, (18.0 + 16.0 * k) * persp, cs, 0.13 * k * k * boost, 0.0, 1.0);
+  } else {
+    if (t < uE.x || t >= uE.y) { hide(); return; }
+    vec3 w = orb(t, s);
+    if (kind < 3.5) world(w, 8.0, cs, boost, 0.0);
+    else world(w, 4.0, vec3(1.0), boost, 0.75);
+  }
+}`;
+  VS.spark = `
+void main() {
+  vec3 c = vec3(uTreeX, uE2.x, 0.0);
+  vec3 gold = vec3(0.965, 0.851, 0.541);
+  if (aQ.x < 0.5) {
+    if (uE.y <= 0.0) { hide(); return; }
+    float tw = 0.6 + 0.4 * sin(uT * 3.0 + aP.w);
+    world(c + rotY(aP.xyz, uE.z) * uE.x, 2.6, gold, 0.9 * uE.y * tw, 0.0);
+  } else {
+    if (uE.w <= 0.0 || uE.w >= 1.0) { hide(); return; }
+    float rr = 0.1 + eoq(uE.w) * 0.9;
+    world(c + vec3(cos(aP.x) * rr, sin(aP.x) * rr * 0.25, sin(aP.x) * rr), 2.2, gold, (1.0 - uE.w) * 0.8, 0.0);
+  }
+}`;
+  VS.tree = `
+void main() {
+  float t = uT;
+  float st = uE.x + aQ.w * 2.2;
+  float q = prog(t, st, st + 1.55);
+  if (q <= 0.0) { hide(); return; }
+  float e = eio(q);
+  vec3 tp = rotY(aP.xyz, uE.y);
+  vec3 w;
+  if (e < 1.0) {
+    float sw = aR.x + (1.0 - e) * aR.y * 2.0 + t * 0.3;
+    float rad = mix(length(aQ.xz), length(tp.xz), e) + sin(e * PI) * 0.35;
+    w.x = mix(cos(sw) * rad, tp.x, e * e);
+    w.z = mix(sin(sw) * rad, tp.z, e * e);
+    w.y = mix(aQ.y, aP.y, eoc(e)) + sin(e * PI) * 0.25;
+  } else {
+    float br = 1.0 + 0.014 * sin(t * 1.05 + aP.y * 0.7) + 0.006 * sin(t * 1.7 + aR.z);
+    w = vec3(tp.x * br + 0.010 * sin(t * 0.72 + aP.y * 1.1), aP.y + 0.012 * sin(t * 0.85 + aR.z * 0.2 + aP.y), tp.z * br);
+  }
+  w.x += uTreeX;
+  vec2 g = glitter(t, aR.z, aR.w, aS.x);
+  float arrive = (q > 0.85 && q < 1.0) ? 1.0 + (1.0 - abs(q - 0.93) / 0.08) * 0.8 : 1.0;
+  vec4 pr = proj(w);
+  float front = clamp((uProj.w + 2.3 - pr.w) / 4.6, 0.0, 1.0);
+  vec3 col = unpack(aT.x);
+  float a = aS.z, fl = 0.0, mode = aS.y;
+  if (mode > 2.5) {
+    float pulse = 0.5 + 0.5 * sin(t * aR.w * 0.6 + aR.z);
+    a *= (0.30 + 0.70 * pulse * pulse) * (0.25 + 0.95 * front);
+    fl = flareOf(t, aR.z, aS.x) * 0.8 * front;
+  } else if (mode > 1.5) {
+    a *= (0.72 + 0.28 * sin(t * aR.w + aR.z)) * (0.34 + 1.10 * front);
+    if (front < 0.38) col = unpack(aT.y);
+    fl = flareOf(t, aR.z, aS.x) * sm((front - 0.45) / 0.4);
+  } else if (mode > 0.5) {
+    a *= 0.22 + 1.22 * front;
+    col = mix(uE2.xyz, col, e);
+  }
+  a *= g.x * min(1.0, q * 4.0) * arrive;
+  pxw(pr, aP.w * g.y * (q < 1.0 ? 0.85 + 0.15 * e : 1.0), col, a, fl * step(0.999, q));
+}`;
+  VS.garland = `
+void main() {
+  float s = aQ.x;
+  if (aR.y > 1.5) { // travelling head of each strand
+    if (uE.x >= 1.0 || uE.x <= 0.0) { hide(); return; }
+    float y = 0.06 + uE.x * 2.78;
+    float th = uE.x * uE.z * TAU + 0.6 + aR.z * PI;
+    float R = max(0.03, env(y)) * 1.06 + 0.045;
+    vec3 p = rotY(vec3(cos(th) * R, y, sin(th) * R), uE.y);
+    world(vec3(uTreeX + p.x, p.y, p.z), 5.2, vec3(1.0), 1.0, 0.7);
+    return;
+  }
+  if (s > uE.x) { hide(); return; }
+  float age = uE.x - s;
+  float born = clamp(age * 12.0, 0.0, 1.0);
+  vec3 p = rotY(aP.xyz, uE.y);
+  vec2 g = glitter(uT, aQ.y, aQ.z, aQ.w);
+  float hg = age < 0.05 ? 1.6 : 1.0;
+  float a, fl = 0.0, sz = aP.w * 1.45 * g.y;
+  if (aR.y > 0.5) {
+    float tw = 0.5 + 0.5 * sin(uT * aQ.z + aQ.y);
+    a = 1.25 * born * tw * tw * hg; fl = flareOf(uT, aQ.y, aQ.w) * 0.9; sz = aP.w * 1.15 * g.y;
+  } else a = 1.7 * born * g.x * hg * (1.0 - 0.25 * s);
+  world(vec3(uTreeX + p.x, p.y, p.z), sz, unpack(aR.x), a, fl);
+}`;
+  VS.gtip = `
+vec3 tipAt(float uu, float st) {
+  float climb = min(uu, 1.0), orbit = max(0.0, uu - 1.0);
+  float y = mix(uE.w, uE2.z - 0.02, climb) + 0.03 * sin(orbit * TAU * 1.4);
+  float th = uE2.x + st * PI + climb * 1.35 * TAU + orbit * 2.2 * TAU;
+  float R = mix(uE2.y, 0.10, climb) * (1.0 - 0.25 * min(1.0, orbit));
+  vec3 p = rotY(vec3(cos(th) * R, y, sin(th) * R), uE.z); p.x += uTreeX; return p;
+}
+void main() {
+  if (uE.y <= 0.0) { hide(); return; }
+  float uu = uE.x - aP.x * uE2.w;
+  if (uu < 0.0) { hide(); return; }
+  float k = 1.0 - aP.x;
+  vec3 w = tipAt(uu, aP.y);
+  if (aP.z > 0.5) { world(w, 4.8, vec3(1.0), 0.95 * uE.y, 0.6); return; }
+  vec3 col = mod(aP.w, 3.0) < 0.5 ? vec3(1.0, 0.914, 0.69) : vec3(0.965, 0.851, 0.541);
+  world(w, 2.3 + 2.6 * k, col, 1.45 * pow(k, 1.05) * uE.y, 0.0);
+}`;
+  VS.orn = `
+void main() {
+  float on = prog(uT, uE.x + 0.1 + aR.y * 1.8, uE.x + 0.45 + aR.y * 1.8);
+  if (on <= 0.0) { hide(); return; }
+  float pop = eob(on);
+  vec3 c = rotY(aP.xyz, uE.y); c.x += uTreeX;
+  float tw = 0.75 + 0.25 * sin(uT * aR.w + aR.z);
+  float kind = aQ.w; vec3 col = unpack(aR.x);
+  if (kind > 2.5) { vec4 pr = proj(c); px(pr.xy, aP.w * 2.6 * pop * 2.0 * pr.z / uPS, col, 0.24 * tw * on, 0.0, 1.0); return; }
+  if (kind > 1.5) {
+    float gl2 = sm((sin(uT * aR.w * 0.55 + aR.z * 3.0) - 0.55) / 0.45);
+    world(c + vec3(-0.014, 0.016, -aP.w), 2.7, vec3(1.0), 0.95 * tw * on, gl2 * 0.95);
+    return;
+  }
+  vec3 l = rotY(aQ.xyz * pop, uE.y);
+  float twk = 0.7 + 0.3 * sin(uT * (2.0 + aS.x * 3.0) + aS.x * 30.0);
+  float front = l.z < 0.0 ? 1.0 : 0.55;
+  if (kind > 0.5) world(c + l, 2.6, vec3(1.0, 0.914, 0.69), twk * front * on, 0.0);
+  else world(c + l, 2.2, col, 0.85 * twk * front * on, 0.0);
+}`;
+  VS.star = `
+void main() {
+  if (uE.z < 0.5) { hide(); return; }
+  float e = uE.x;
+  vec3 p = mix(aQ.xyz, aP.xyz, e);
+  vec2 g = glitter(uT, aR.x, aR.y, aR.z);
+  float ty = aQ.w;
+  vec3 col = ty > 1.5 ? vec3(1.0, 0.98, 0.95) : (ty > 0.5 ? vec3(1.0, 0.914, 0.69) : vec3(0.965, 0.851, 0.541));
+  float a = (ty > 0.5 && ty < 1.5 ? 1.0 : 0.8) * (0.35 + 0.65 * e) * g.x;
+  float fl = ty > 1.5 ? 0.55 * e * (0.6 + 0.4 * sin(uT * 2.0 + aR.x)) : 0.0;
+  world(vec3(uTreeX + p.x, uE.y + p.y, p.z), aP.w * g.y * (0.6 + 0.4 * e), col, a, fl);
+}`;
+  VS.raydust = `
+void main() {
+  if (uE.w <= 0.0) { hide(); return; }
+  float i = aP.x;
+  float ang = uE2.x + i * PI / 4.0 - PI / 2.0;
+  vec2 d = vec2(cos(ang), sin(ang));
+  float lg = mod(i, 2.0) < 0.5 ? 1.0 : 0.55;
+  lg *= 1.0 - 0.62 * sm((d.y - 0.5) / 0.5);
+  float u = aP.y;
+  float tw = 0.5 + 0.5 * sin(uT * 4.0 + u * 23.8 + i);
+  px(uE.xy + d * uE.z * lg * u, 1.8, vec3(1.0, 0.914, 0.69), 0.6 * (1.0 - u) * uE.w * tw, 0.0, 0.0);
+}`;
+  VS.embers = `
+void main() {
+  if (uE.x <= 0.0) { hide(); return; }
+  float HT = 3.9;
+  float y = -0.42 + mod(aP.w * HT + uT * aP.z, HT);
+  float c = (y + 0.42) / HT;
+  float rr = env(max(y, 0.0)) * (1.0 + aP.y * 0.55) + 0.10 + aP.y * 0.30;
+  float ang = aP.x + uT * 0.10 + sin(uT * 0.6 + aQ.x) * 0.35;
+  vec3 w = vec3(uTreeX + cos(ang) * rr, y, sin(ang) * rr);
+  float pulse = 0.5 + 0.5 * sin(uT * aQ.y + aQ.x);
+  float a = uE.x * sm(c / 0.10) * (1.0 - sm((c - 0.72) / 0.28)) * (0.30 + 0.70 * pulse * pulse * pulse);
+  world(w, aQ.z * (0.8 + 0.3 * pulse), unpack(aQ.w), a, 0.0);
+}`;
+  // full-screen passes
+  const VS_Q = 'attribute vec2 aP; varying vec2 vUv; void main(){ gl_Position = vec4(aP, 0.0, 1.0); vUv = aP * 0.5 + 0.5; }';
+  const FHI = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n';
+  const FS_BG = FHI + `
+uniform vec2 uView; uniform float uT; uniform float uSkyA; uniform float uBG; uniform float uK;
+varying vec2 vUv;
+void main() {
+  vec2 lp = vec2(vUv.x, 1.0 - vUv.y) * uView;
+  float d = length(lp - vec2(uView.x * 0.56, uView.y * 0.48)) / (uView.x * 0.72);
+  vec3 c0 = vec3(7.0, 18.0, 38.0) / 255.0, c1 = vec3(4.0, 10.0, 26.0) / 255.0, c2 = vec3(2.0, 4.0, 13.0) / 255.0;
+  vec3 col = d < 0.55 ? mix(c0, c1, d / 0.55) : mix(c1, c2, clamp((d - 0.55) / 0.45, 0.0, 1.0));
+  if (uSkyA > 0.0) {
+    float u = (lp.x + 60.0 * uBG) / (uView.x + 120.0 * uBG);
+    vec3 aur = vec3(0.0);
+    for (int b = 0; b < 3; b++) {
+      float fb = float(b);
+      float base = (120.0 + fb * 46.0 + 40.0 * sin(u * 5.2 + uT * 0.25 + fb) + 18.0 * sin(u * 11.0 + uT * 0.4)) * uK * uBG;
+      float len = (90.0 + 50.0 * sin(u * 7.0 + uT * 0.3 + fb * 2.1) * (0.6 + 0.4 * sin(u * 17.0 + fb * 1.3 + uT * 0.2))) * uK * uBG;
+      float cy = base - 15.0 * uBG + len * 0.5;
+      float ry = abs(lp.y - cy) / (len * 0.5);
+      float prof = ry < 1.0 ? exp(-3.8 * ry) * (1.0 - ry * ry) : 0.0;
+      float flick = 0.6 + 0.4 * sin(uT * 0.7 + u * 31.0 + fb * 2.0);
+      float stri = 0.74 + 0.26 * sin(lp.x / uBG * 0.045 + sin(u * 9.0 + uT * 0.5) * 2.0 + fb);
+      vec3 bc = b == 0 ? vec3(0.427, 0.8, 0.69) : (b == 1 ? vec3(0.718, 0.902, 0.957) : vec3(0.494, 0.722, 0.847));
+      aur += bc * prof * flick * stri * (b == 0 ? 1.0 : 0.8);
+    }
+    col += aur * uSkyA * 0.075;
+  }
+  float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  col += (n - 0.5) / 255.0;
+  gl_FragColor = vec4(col, 1.0);
+}`;
+  const FS_POST = FHI + `
+uniform vec2 uView; uniform float uFade; varying vec2 vUv;
+void main() {
+  vec2 lp = vec2(vUv.x, 1.0 - vUv.y) * uView;
+  float d = length(lp - uView * 0.5);
+  float r0 = min(uView.y * 0.45, uView.x * 0.42), r1 = max(uView.x * 0.7, uView.y * 0.62);
+  float vig = 0.42 * clamp((d - r0) / (r1 - r0), 0.0, 1.0);
+  gl_FragColor = vec4(vec3(2.0, 4.0, 13.0) / 255.0 * uFade, (1.0 - vig) * (1.0 - uFade));
+}`;
+  // screen-space light effects: soft halos, shockwave rings, rotating crown rays, anamorphic streaks
+  const VS_FX = `
+precision highp float;
+attribute vec2 aP; uniform vec2 uView; uniform vec2 uCenter; uniform vec2 uRad; uniform float uRot; varying vec2 vUv;
+void main() {
+  vec2 o = aP * uRad; float c = cos(uRot), s = sin(uRot);
+  o = vec2(o.x * c - o.y * s, o.x * s + o.y * c);
+  vec2 p = uCenter + o;
+  gl_Position = vec4(p.x / uView.x * 2.0 - 1.0, 1.0 - p.y / uView.y * 2.0, 0.0, 1.0);
+  vUv = aP;
+}`;
+  const FS_FX = FHI + `
+varying vec2 vUv;
+uniform vec3 uCol; uniform vec3 uCol2; uniform float uInt; uniform float uType; uniform vec4 uPar;
+void main() {
+  float r = length(vUv);
+  if (r > 1.0) discard;
+  vec3 col = uCol; float a = 0.0;
+  if (uType < 0.5) {
+    a = exp(-3.8 * r) * (1.0 - r * r);
+    float wc = uPar.x * exp(-r * r * 90.0);
+    col = mix(uCol, vec3(1.0), clamp(wc, 0.0, 1.0));
+    a += wc * 0.6;
+  } else if (uType < 1.5) {
+    float d = (r - uPar.x) / uPar.y;
+    a = exp(-d * d) + 0.05 * exp(-abs(r - uPar.x) * 5.0) * step(r, uPar.x);
+    col = mix(uCol2, uCol, smoothstep(-1.2, 1.2, d));
+    a *= 1.0 - smoothstep(0.93, 1.0, r);
+  } else if (uType < 2.5) {
+    float sum = 0.0;
+    for (int i = 0; i < 16; i++) {
+      float fi = float(i);
+      float set2 = fi > 7.5 ? 1.0 : 0.0;
+      float ang = (set2 > 0.5 ? uPar.y + 0.3927 : uPar.x) + fi * 0.785398 - 1.570796;
+      vec2 d = vec2(cos(ang), sin(ang));
+      float along = dot(vUv, d);
+      float perp = abs(vUv.x * d.y - vUv.y * d.x);
+      float lg = set2 > 0.5 ? 0.78 : (mod(fi, 2.0) < 0.5 ? 1.0 : 0.55);
+      lg *= 1.0 - 0.62 * smoothstep(0.5, 1.0, d.y);
+      float u = along / (lg * 0.87);
+      if (u > 0.0 && u < 1.0) {
+        float w = (set2 > 0.5 ? 0.0018 : 0.003) + (set2 > 0.5 ? 0.004 : 0.011) * (1.0 - u) * lg;
+        sum += exp(-perp * perp / (w * w)) * pow(1.0 - u, 1.6) * (set2 > 0.5 ? 0.32 : 0.95);
+      }
+    }
+    float halo = exp(-r * r * 160.0) * 0.55 + exp(-r * 7.0) * 0.12;
+    float ring = exp(-pow((r - 0.55) / 0.022, 2.0)) * 0.07 + exp(-pow((r - 0.31) / 0.014, 2.0)) * 0.04;
+    float shimmer = 0.6 + 0.4 * sin(atan(vUv.y, vUv.x) * 6.0 + uPar.z);
+    col = uCol * sum + vec3(1.0, 0.96, 0.86) * halo + uCol2 * ring * shimmer;
+    a = 1.0;
+  } else {
+    a = exp(-abs(vUv.y) * 9.0) * pow(max(0.0, 1.0 - abs(vUv.x)), 1.6);
+    col = mix(uCol, vec3(1.0), exp(-abs(vUv.y) * 30.0) * 0.6);
+  }
+  gl_FragColor = vec4(col * a * uInt, 1.0);
+}`;
+
+  function compile(type, src) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s));
+    return s;
+  }
+  function program(vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    ['aP', 'aQ', 'aR', 'aS', 'aT'].forEach((n, i) => gl.bindAttribLocation(p, i, n));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
+    const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); u[info.name] = gl.getUniformLocation(p, info.name); }
+    return { p, u };
+  }
+  const G = {};
+  let total = 0;
+  function group(name, fill) {
+    const arr = [];
+    const v = (A, B, Cc, D, Ee) => {
+      for (const X of [A, B, Cc, D, Ee]) { for (let i = 0; i < 4; i++) arr.push(X && X[i] !== undefined ? X[i] : 0); }
+    };
+    fill(v);
+    const data = new Float32Array(arr);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    G[name] = { pr: program(HDR + VS[name], FS_PT), buf, n: data.length / 20 };
+    total += data.length / 20;
+  }
+  // ---------- static geometry, uploaded once
+  group('stars', (v) => { for (const s of stars) v([s.x, s.y, s.s, s.ph], [s.sp, s.b, pk(s.ice ? C.ice : C.frost), s.cross ? 1 : 0]); });
+  group('snow', (v) => {
+    for (const s of snow) v([s.x, s.y, s.depth, s.ph], [s.sp, s.size, s.vy, s.sway]);
+    for (const b of bokeh) v([b.x, b.y, 1.5, b.ph], [b.sp, b.size, b.vy, b.warm ? 1 : 0]);
+  });
+  group('ground', (v) => { for (const g of ground) v([g.a, g.rad, g.y, g.size], [g.ph, g.tw, pk(g.frost ? C.frost : C.ice), g.gl]); });
+  group('frost', (v) => { for (const f of frostRing) v([f.a, f.rad, f.y, f.size], [f.ph, f.tw, f.gl, f.spd], [f.burst, f.ba, f.by, pk(f.gold ? C.gold : (f.ph > 3 ? C.ice : C.teal))]); });
+  group('burst', (v) => {
+    const r = mulberry32(307);
+    const cols = [C.white, C.white, C.gold, C.gold, C.champHi, C.champ, C.ice, C.ice, C.mint, C.warmamber];
+    for (let i = 0; i < 2200; i++) {
+      const b = Math.acos(2 * r() - 1), a = r() * TAU;
+      const dir = [Math.sin(b) * Math.cos(a), Math.cos(b) * 0.82, Math.sin(b) * Math.sin(a)];
+      const speed = 2.0 + Math.pow(r(), 0.7) * 4.2, life = 1.0 + r() * 1.4, size = 2.4 + r() * 2.8, ph = r() * TAU;
+      const col = cols[Math.floor(r() * cols.length)], fl = r() < 0.18 ? 1 : 0, delay = r() * 0.07;
+      for (let j = 0; j < 7; j++) v([dir[0], dir[1], dir[2], speed], [life, size, ph, j], [pk(col), fl, 0, delay]);
+    }
+  });
+  group('helix', (v) => {
+    const r = mulberry32(331);
+    for (let s = 0; s < 2; s++) {
+      const NT = 760;
+      for (let i = 0; i < NT; i++) v([s, i / NT, 0, 0]);
+      for (let i = 0; i < NT; i++) { const a = r() * TAU, b = Math.acos(2 * r() - 1); v([s, i / NT, 1, 0], [Math.sin(b) * Math.cos(a), Math.cos(b), Math.sin(b) * Math.sin(a), r() * TAU]); }
+      for (let i = 0; i < 170; i++) { const a = r() * TAU, b = Math.acos(2 * r() - 1); v([s, i / 170, 2, 0], [Math.sin(b) * Math.cos(a), Math.cos(b), Math.sin(b) * Math.sin(a), r() * TAU]); }
+      v([s, 0, 3, 0]); v([s, 0, 4, 0]);
+      for (let i = 0; i < 150; i++) v([s, i / 150, 5, 0]);
+    }
+  });
+  group('spark', (v) => {
+    for (const c of sparkCryst) v([c.x, c.y, c.z, c.ph], [0]);
+    for (let i = 0; i < 220; i++) v([i / 220 * TAU, 0, 0, 0], [1]);
+  });
+  group('tree', (v) => {
+    for (const p of tree) {
+      let col, far = [0, 0, 0], baseA, mode;
+      if (p.kind === 'trunk') { col = C.amber; baseA = 0.75; mode = 0; }
+      else if (p.kind === 'core') { col = C.spruce; baseA = 0.14; mode = 0; }
+      else if (p.kind === 'crest' || p.kind === 'spark') { col = p.warm ? C.champHi : C.pearl; far = p.warm ? C.gold : C.ice; baseA = (p.kind === 'crest' ? 2.05 : 2.10) * p.bright; mode = 2; }
+      else if (p.kind === 'fairy') { col = p.col; baseA = p.bright; mode = 3; }
+      else {
+        const rf = p.rf == null ? 0.9 : p.rf;
+        if (rf < 0.62) { col = mixRgb(C.deepspruce, FOLIAGE[Math.max(0, p.ci - 5)], 0.35 + rf * 0.5); baseA = 0.40 * p.bright; }
+        else if (rf < 0.90) { col = FOLIAGE[p.ci]; baseA = 1.18 * p.bright; }
+        else { col = FOLIAGE[Math.min(15, p.ci + 2)]; baseA = 1.55 * p.bright; }
+        baseA *= (1 - 0.18 * clamp((p.y - 1.2) / 1.8));
+        const vv = (p.y / TREE_H) * BOUGHS, ff = vv - Math.floor(vv);
+        const ridge = Math.pow(Math.sin(Math.PI * Math.pow(clamp(ff), 0.85)), 1.35);
+        const outerW = rf < 0.62 ? 0.35 : (rf < 0.90 ? 0.75 : 1.0);
+        baseA *= 1 - outerW * (0.30 * (1 - ridge));
+        if (rf < 0.62) baseA *= 0.72;
+        mode = 1;
+      }
+      v([p.x, p.y, p.z, p.size], [p.sx, p.sy, p.sz, p.delay], [p.swirl, p.spin, p.ph, p.tw], [p.gl, mode, baseA, 0], [pk(col), pk(far), 0, 0]);
+    }
+  });
+  group('garland', (v) => {
+    for (const g of garland) v([g.x, g.y, g.z, g.size], [g.s, g.ph, g.tw, g.gl], [pk(g.dust ? (g.ph > 3 ? C.champ : C.gold) : (g.strand % 3 === 1 ? C.champ : (g.st ? C.gold : C.amber))), g.dust ? 1 : 0, 0, 0]);
+    v([0, 0, 0, 0], [0, 0, 0, 0], [0, 2, 0, 0]); v([0, 0, 0, 0], [0, 0, 0, 0], [0, 2, 1, 0]);
+  });
+  group('gtip', (v) => { for (let st = 0; st < 2; st++) { for (let i = 0; i < 230; i++) v([i / 230, st, 0, i]); v([0, st, 1, 0]); } });
+  group('orn', (v) => {
+    for (const o of ornaments) {
+      const col = pk(C[o.col]);
+      for (const q of o.pts) v([o.x, o.y, o.z, o.rad], [q[0], q[1], q[2], q[4] ? 1 : 0], [col, o.s, o.ph, o.tw], [q[3]]);
+      v([o.x, o.y, o.z, o.rad], [0, 0, 0, 2], [col, o.s, o.ph, o.tw]);
+      v([o.x, o.y, o.z, o.rad], [0, 0, 0, 3], [col, o.s, o.ph, o.tw]);
+    }
+  });
+  group('star', (v) => { for (const p of starPts) v([p.x, p.y, p.z, p.size], [p.sx, p.sy, p.sz, p.tip ? 2 : (p.edge ? 1 : 0)], [p.ph, p.tw, p.gl, 0]); });
+  group('raydust', (v) => { for (let i = 0; i < 8; i++) for (let k = 1; k <= 18; k++) v([i, k / 18, 0, 0]); });
+  group('embers', (v) => { for (const e of embers) v([e.a, e.spread, e.vy, e.seed], [e.ph, e.fl, e.size, pk(e.col)]); });
+
+  const PBG = program(VS_Q, FS_BG), PPOST = program(VS_Q, FS_POST), PFX = program(VS_FX, FS_FX);
+  const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.disable(gl.DEPTH_TEST);
+  window.__gpuVertices = total;
+
+  let T = 0, attribsOn = false;
+  function attribs(on) {
+    if (on === attribsOn) return; attribsOn = on;
+    for (let i = 1; i < 5; i++) { if (on) gl.enableVertexAttribArray(i); else gl.disableVertexAttribArray(i); }
+  }
+  const Z4 = [0, 0, 0, 0];
+  function draw(name, ps, e, e2, e3) {
+    const g = G[name], u = g.pr.u;
+    gl.useProgram(g.pr.p);
+    gl.uniform1f(u.uT, T); gl.uniform1f(u.uRS, RSg); gl.uniform1f(u.uPS, ps); gl.uniform1f(u.uMaxPt, maxPt);
+    gl.uniform1f(u.uTreeX, TREE_X); gl.uniform2f(u.uView, W, H);
+    gl.uniform4f(u.uCam, cosY, sinY, cosP, sinP); gl.uniform4f(u.uProj, CX, CY, FOCAL, DIST);
+    if (u.uE) gl.uniform4fv(u.uE, e || Z4);
+    if (u.uE2) gl.uniform4fv(u.uE2, e2 || Z4);
+    if (u.uE3) gl.uniform4fv(u.uE3, e3 || Z4);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.buf);
+    for (let i = 0; i < 5; i++) gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 80, i * 16);
+    gl.drawArrays(gl.POINTS, 0, g.n);
+  }
+  function fsQuad(pr) { gl.useProgram(pr.p); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0); }
+  function fx(type, x, y, rx, ry, col, col2, inten, p0, p1, p2, rot) {
+    if (inten <= 0.003 || rx <= 0) return;
+    const u = PFX.u;
+    gl.uniform2f(u.uCenter, x, y); gl.uniform2f(u.uRad, rx, ry); gl.uniform1f(u.uRot, rot || 0);
+    gl.uniform3f(u.uCol, col[0], col[1], col[2]); gl.uniform3f(u.uCol2, col2[0], col2[1], col2[2]);
+    gl.uniform1f(u.uInt, inten); gl.uniform1f(u.uType, type); gl.uniform4f(u.uPar, p0 || 0, p1 || 0, p2 || 0, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  function haloFx(x, y, z, col, sizeWorld, alpha, core) {
+    if (alpha <= 0.003) return;
+    const p = project(x, y, z), s = sizeWorld * p.f;
+    fx(0, p.x, p.y, s, s, col, col, alpha, core || 0);
+  }
+  function tipAt(uu, st, spin, yTip, thTip, Rtip) {
+    const climb = Math.min(uu, 1), orbit = Math.max(0, uu - 1);
+    const y = lerp(yTip, STAR_Y - 0.02, climb) + 0.03 * Math.sin(orbit * TAU * 1.4);
+    const th = thTip + st * Math.PI + climb * 1.35 * TAU + orbit * 2.2 * TAU;
+    const R = lerp(Rtip, 0.10, climb) * (1 - 0.25 * Math.min(1, orbit));
+    const [x, z] = rotY(Math.cos(th) * R, Math.sin(th) * R, spin);
+    return [TREE_X + x, y, z];
+  }
+
+  function frame(t) {
+    T = t;
+    const gw = glCanvas.width, gh = glCanvas.height;
+    RSg = gw / W;
+    gl.viewport(0, 0, gw, gh);
+    const skyA = smooth(prog(t, E.sky, E.sky + 1.6));
+    // ---- 1. sky gradient + aurora curtains (one full-screen pass)
+    gl.disable(gl.BLEND);
+    attribs(false);
+    fsQuad(PBG);
+    gl.uniform2f(PBG.u.uView, W, H); gl.uniform1f(PBG.u.uT, t); gl.uniform1f(PBG.u.uSkyA, skyA); gl.uniform1f(PBG.u.uBG, BG); gl.uniform1f(PBG.u.uK, K);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    // ---- 2. light effects (additive)
+    fsQuad(PFX);
+    gl.uniform2f(PFX.u.uView, W, H);
+    const spin = treeSpin(t);
+    { // ground glow
+      const a = smooth(prog(t, E.bloom + 0.9, E.bloom + 1.8));
+      if (a > 0) { const p = project(TREE_X, -0.45, 0), s = 2.6 * p.f; fx(0, p.x, p.y, s, s * 0.22, PC.ice, PC.ice, 0.17 * a); fx(0, p.x, p.y, s * 0.45, s * 0.45 * 0.22, PC.gold, PC.gold, 0.14 * a); }
+    }
+    if (t >= E.sculpt) { // inner luminance of the tree
+      const a = smooth(prog(t, E.sculpt + 0.8, E.sculptEnd + 0.3));
+      if (a > 0) {
+        const br = 1 + 0.06 * Math.sin(t * 0.9);
+        haloFx(TREE_X, 1.45, 0, PC.teal, 2.15 * br, 0.09 * a);
+        haloFx(TREE_X, 0.85, 0, PC.mint, 1.85 * br, 0.07 * a);
+        haloFx(TREE_X, 1.15, 0, PC.champ, 1.55 * br, 0.05 * a);
+        haloFx(TREE_X, 0.35, 0, PC.frost, 1.35 * br, 0.045 * a);
+      }
+    }
+    const sp = sparkState(t);
+    if (sp) { haloFx(TREE_X, SPARK_Y, 0, PC.amber, 0.50 * sp.pulse * sp.a, 0.30 * sp.base); haloFx(TREE_X, SPARK_Y, 0, PC.gold, 0.20 * sp.pulse * sp.a, 0.75 * sp.base, 1); haloFx(TREE_X, SPARK_Y, 0, PC.white, 0.06 * sp.pulse * sp.a, 0.9 * sp.base, 1); }
+    const boost = 1 + 1.4 * smooth(prog(t, E.bloom - 0.7, E.bloom));
+    if (t >= E.ascend && t < E.bloom) {
+      for (let s = 0; s < 2; s++) { const h = orbJS(t, s); haloFx(h[0], h[1], h[2], s === 0 ? PC.gold : PC.ice, 0.30 + 0.08 * (boost - 1), 0.55 * boost); }
+      const charge = smooth(prog(t, E.bloom - 0.8, E.bloom));
+      if (charge > 0) haloFx(TREE_X, Yc, 0, PC.champ, 0.10 + 0.34 * charge, 0.7 * charge, 0.6 * charge);
+    }
+    const tau = t - E.bloom;
+    if (tau >= 0 && tau < 1.8) { // collision: incandescent flash, shockwave rings, anamorphic streaks
+      const p = project(TREE_X, Yc, 0), f = p.f;
+      const c1 = 1 - smooth(tau / 0.55);
+      const c1b = 1 - smooth(tau / 0.4), rf1 = (0.16 + 0.65 * easeOutCubic(tau / 0.4)) * f;
+      fx(0, p.x, p.y, rf1, rf1, PC.whiteHot, PC.whiteHot, 1.5 * c1b, 1.0);
+      const c2 = 1 - smooth(tau / 1.4);
+      const r2 = (0.6 + 2.4 * easeOutCubic(tau / 1.1)) * f, r3 = (0.9 + 3.2 * easeOutCubic(tau / 1.3)) * f;
+      fx(0, p.x, p.y, r2, r2, PC.gold, PC.gold, 0.6 * c2);
+      fx(0, p.x, p.y, r3, r3, PC.ice, PC.ice, 0.24 * c2);
+      const c3 = 1 - smooth(tau / 0.8);
+      fx(3, p.x, p.y, (0.4 + 3.8 * easeOutCubic(tau / 0.35)) * f, 0.06 * f * (1 + tau), PC.champ, PC.champ, 1.15 * c3);
+      fx(3, p.x, p.y, (0.3 + 1.5 * easeOutCubic(tau / 0.35)) * f, 0.035 * f, PC.ice, PC.ice, 0.6 * c3, 0, 0, 0, Math.PI / 2);
+      const rq = easeOutCubic(tau / 1.2), R1 = (0.15 + 2.5 * rq) * f / 0.9, c4 = 1 - smooth(tau / 1.25);
+      fx(1, p.x, p.y, R1, R1, PC.ice, PC.champHi, 1.0 * c4, 0.9, 0.012 + 0.03 * (1 - rq));
+      const tau2 = tau - 0.12;
+      if (tau2 > 0) { const rq2 = easeOutCubic(tau2 / 1.4), R2 = (0.1 + 3.9 * rq2) * f / 0.9, c5 = 1 - smooth(tau2 / 1.4); fx(1, p.x, p.y, R2, R2 * 0.26, PC.teal, PC.mint, 0.85 * c5, 0.9, 0.02 + 0.035 * (1 - rq2)); }
+      const tau3 = tau - 0.22;
+      if (tau3 > 0) { const rq3 = easeOutCubic(tau3 / 1.2), R3 = (0.1 + 2.2 * rq3) * f / 0.9, c6 = 1 - smooth(tau3 / 1.2); fx(1, p.x, p.y, R3, R3, PC.gold, PC.white, 0.45 * c6, 0.9, 0.01); }
+    }
+    let head = 0;
+    if (t >= E.drape) {
+      head = easeInOutCubic(prog(t, E.drape, E.drape + 1.9));
+      if (head < 1) {
+        for (let st = 0; st < 2; st++) {
+          const y = 0.06 + head * 2.78, th = head * GTURNS * TAU + 0.6 + st * Math.PI, R = treeRadiusAt(y) * 1.06 + 0.045;
+          const [x, z] = rotY(Math.cos(th) * R, Math.sin(th) * R, spin);
+          haloFx(TREE_X + x, y, z, PC.gold, 0.20, 0.7);
+        }
+      }
+    }
+    const gt = garlandTip(t);
+    if (gt) for (let st = 0; st < 2; st++) { const p = tipAt(gt.rise, st, spin, gt.yTip, gt.thTip, gt.Rtip); haloFx(p[0], p[1], p[2], PC.gold, 0.18, 0.65 * gt.fade); }
+    let starE = 0, rq = 0, sp2 = null;
+    if (t >= E.crown) {
+      const q = prog(t, E.crown, E.crown + 1.25), pulse = 1 + 0.08 * Math.sin(t * 3.2);
+      starE = easeOutQuint(q);
+      const p = project(TREE_X, STAR_Y, 0);
+      if (q > 0.3) { const h = smooth(prog(q, 0.3, 1)); haloFx(TREE_X, STAR_Y, 0, PC.gold, 0.70 * pulse, 0.22 * h); haloFx(TREE_X, STAR_Y, 0, PC.gold, 0.24 * pulse, 0.5 * h, 0.3); haloFx(TREE_X, STAR_Y, 0, PC.ice, 1.25, 0.05 * h); }
+      rq = smooth(prog(t, E.crown + 0.55, E.crown + 1.4));
+      if (rq > 0) {
+        const L = 128 * K * rq * (0.85 + 0.15 * Math.sin(t * 3.2)) * (p.f / (110 * K));
+        const sway = Math.sin(t * 0.3) * 0.03;
+        fx(2, p.x, p.y, L / 0.87, L / 0.87, PC.champ, PC.ice, 0.95 * rq, sway, t * 0.14, t * 0.6);
+        sp2 = [p.x, p.y, L, rq, sway];
+      }
+    }
+    // ---- 3. particles, fully animated in vertex shaders
+    attribs(true);
+    draw('stars', BG, [skyA, 0, 0, 0]);
+    const snowA = smooth(prog(t, E.sky + 0.3, E.sky + 2.0));
+    draw('snow', BG, [snowA, BG, smooth(prog(t, E.sculpt, E.sculptEnd + 1)), 0]);
+    const ga = smooth(prog(t, E.bloom + 0.8, E.bloom + 1.9));
+    if (ga > 0) draw('ground', PS, [ga, spin * 0.3, 0, 0]);
+    if (t >= E.bloom) {
+      const b = prog(t, E.bloom, E.bloom + 1.7);
+      const treeFormed = smooth(prog(t, E.sculpt + 1.2, E.sculptEnd));
+      draw('frost', PS, [E.bloom, Yc, 1 - 0.55 * treeFormed, smooth(prog(t, E.bloom, E.bloom + 0.12))], [b, easeInOutQuint(b), easeOutCubic(Math.min(1, b * 1.6)), 0]);
+      if (tau < 2.5) draw('burst', PS, [E.bloom, Yc, 0, 0]);
+    }
+    if (sp) draw('spark', PS, [sp.a, sp.base, t * 0.8, prog(t, E.spark, E.spark + 0.9)], [SPARK_Y, 0, 0, 0]);
+    if (t >= E.ascend && t < E.bloom + 1.6) draw('helix', PS, [E.ascend, E.bloom, Yc, 1.0], [SPARK_Y, ORB.A, ORB.EPS, ORB.R0], [boost, 0, 0, 0]);
+    if (t >= E.sculpt) {
+      const f9 = FOLIAGE[13];
+      draw('tree', PS, [E.sculpt, spin, 1, 0], [f9[0] / 255, f9[1] / 255, f9[2] / 255, 0]);
+      const ea = smooth(prog(t, E.sculptEnd - 0.5, E.sculptEnd + 1.5));
+      if (ea > 0) draw('embers', PS, [ea * 0.95, 0, 0, 0]);
+    }
+    if (t >= E.drape) {
+      draw('garland', PS, [head, spin, GTURNS, 0]);
+      if (gt) draw('gtip', PS, [gt.rise, gt.fade, spin, gt.yTip], [gt.thTip, gt.Rtip, STAR_Y, 0.62]);
+      draw('orn', PS, [E.drape, spin, 0, 0]);
+    }
+    if (t >= E.crown) {
+      draw('star', PS, [starE, STAR_Y, 1, 0]);
+      if (sp2) draw('raydust', PS, [sp2[0], sp2[1], sp2[2], sp2[3]], [sp2[4], 0, 0, 0]);
+    }
+    // ---- 4. vignette + fade (multiply pass)
+    attribs(false);
+    const fin = 1 - smooth(prog(t, 0, 0.6)), fout = smooth(prog(t, TL.duration - 0.7, TL.duration));
+    const fade = Math.max(fin, fout);
+    gl.blendFunc(gl.ONE, gl.SRC_ALPHA);
+    fsQuad(PPOST);
+    gl.uniform2f(PPOST.u.uView, W, H); gl.uniform1f(PPOST.u.uFade, fade);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return fade;
+  }
+  return { frame, get vertices() { return total; }, maxPt };
+})(); } catch (e) { window.__gpuError = String((e && e.message) || e); console.error(e); GPU = null; USE_GL = false; glCanvas.style.display = 'none'; }
+if (USE_GL) glCanvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); USE_GL = false; glCanvas.style.display = 'none'; canvas.style.opacity = '1'; window.__renderer = 'canvas2d'; render(curT); }, false);
+window.__dbg = { project: (x, y, z) => project(x, y, z), cam: () => ({ CX, CY, FOCAL, W, H, PS, BG, cosY, sinY, cosP, sinP, gw: glCanvas.width, gh: glCanvas.height, cw: canvas.width, ch: canvas.height }), gl: () => gl };
+window.__glCheck = () => (gl && USE_GL ? gl.getError() : -1);
+window.__particleCount = GPU ? GPU.vertices : 0;
+
+// spark ignition state shared by both renderers
+function sparkState(t) {
+  const a = easeOutBack(prog(t, E.spark, E.spark + 0.7));
+  if (a <= 0) return null;
+  const split = 1 - smooth(prog(t, E.ascend - 0.05, E.ascend + 0.6));
+  if (split <= 0 && prog(t, E.spark, E.spark + 0.9) >= 1) return null;
+  const pulse = 1 + 0.12 * Math.sin(t * 5.0) + 0.06 * Math.sin(t * 8.3);
+  return { a, base: a * split, pulse };
+}
+function garlandTip(t) {
+  if (t < E.drape) return null;
+  const head = easeInOutCubic(prog(t, E.drape, E.drape + 1.9));
+  if (head < 1) return null;
+  const done = E.drape + 1.9, reach = E.crown + 0.15, travel = Math.max(0.2, reach - done);
+  const rise = (t - done) / travel;
+  const fade = 1 - smooth(prog(t, E.crown + 0.45, E.crown + 1.25));
+  if (fade <= 0 || rise <= 0) return null;
+  const yTip = 0.06 + 2.78;
+  return { rise, fade, yTip, thTip: GTURNS * TAU + 0.6, Rtip: treeRadiusAt(yTip) * 1.06 + 0.045 };
+}
+
+// ------------------------------------------------------------------ text overlay (redrawn only when it changes)
+let ovKey = '', ovOpacity = -1;
+function drawOverlay(t, fade) {
+  const keys = TL.keys;
+  let n = 0; while (n < keys.length && keys[n].t <= t) n++;
+  let curLine = -1; for (let i = 0; i < LINES.length; i++) if (t >= TL.lineStart[i] - 0.25) curLine = i;
+  const blink = Math.floor(t * 2.2) % 2;
+  const g = t < E.wishText ? 0 : (t < E.cn3 + 1.05 ? Math.round(t * 120) : -1);
+  const key = n + '|' + curLine + '|' + blink + '|' + g + '|' + canvas.width + 'x' + canvas.height + '|' + W;
+  if (key !== ovKey) {
+    ovKey = key;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(RS, 0, 0, RS, 0, 0);
+    drawCode(t);
+    drawGreeting(t);
+  }
+  const op = Math.round((1 - fade) * 100) / 100;
+  if (op !== ovOpacity) { ovOpacity = op; canvas.style.opacity = String(op); }
+}
+
+function render(t) {
+  t = Math.max(0, t);
+  if (USE_GL && GPU) {
+    setCamera(t);
+    const fade = GPU.frame(t);
+    drawOverlay(t, fade);
+  } else {
+    render2D(t);
+  }
+}
+
 // ------------------------------------------------------------------ responsive layout (landscape stays the v5 1920x1080 composition)
 function viewportSize() {
   const vv = window.visualViewport;
@@ -1223,7 +1986,7 @@ function applyPortraitLayout(vw, vh) {
   // Fit the full tree + ground disk inside the portrait width, with side margins.
   const treeW = 1472 - 207;
   const margin = 46;
-  PS = Math.min(0.92, (W - margin * 2) / treeW);
+  PS = Math.min(0.99, (W - margin * 2) / treeW * 1.08);
   FOCAL = FOCAL0 * PS;
   CX = W * 0.5;
   bgGrad = null;
@@ -1306,7 +2069,12 @@ function fit() {
     bw = Math.round(W * scale); bh = Math.round(H * scale);
   }
   if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
-  if (glCanvas.width !== bw || glCanvas.height !== bh) { glCanvas.width = bw; glCanvas.height = bh; }
+  let gq = USE_GL ? glQ : 1;
+  const maxPx = 8.3e6;
+  if (bw * bh * gq * gq > maxPx) gq = Math.sqrt(maxPx / (bw * bh));
+  const gw = Math.max(1, Math.round(bw * gq)), gh = Math.max(1, Math.round(bh * gq));
+  if (glCanvas.width !== gw || glCanvas.height !== gh) { glCanvas.width = gw; glCanvas.height = gh; }
+  ovKey = '';
   RS = bw / W;
   ctx.setTransform(RS, 0, 0, RS, 0, 0);
   render(curT);
@@ -1320,7 +2088,7 @@ if (window.matchMedia) { try { matchMedia('(resolution: ' + (window.devicePixelR
 window.__duration = TL.duration;
 window.__setTime = (s) => { curT = s; render(s); };
 window.__renderFrame = (i, fps) => { curT = i / (fps || 30); render(curT); };
-window.__renderer = USE_GL ? 'webgl' : 'canvas2d';
+window.__renderer = USE_GL ? 'webgl-gpu' : 'canvas2d';
 window.__curT = () => curT;
 
 fit();
@@ -1446,7 +2214,18 @@ document.getElementById('replay').addEventListener('click', restart);
   window.__introStarted = () => started;
 })();
 
+let lastNow = 0, emaDt = 8, slowFrames = 0;
+window.__frameStats = { ema: 0, glQ: 1 };
 function loop(now) {
+  // uncapped requestAnimationFrame: runs at the display's native rate (60 / 90 / 120 Hz)
+  if (lastNow) { const dt = now - lastNow; if (dt > 0 && dt < 250) emaDt = emaDt * 0.94 + dt * 0.06; }
+  lastNow = now;
+  if (running && USE_GL) {
+    // dynamic resolution safety net for very weak GPUs (never kicks in on modern phones)
+    if (emaDt > 24) slowFrames++; else slowFrames = Math.max(0, slowFrames - 2);
+    if (slowFrames > 90 && glQ > 0.6) { glQ = Math.max(0.6, glQ * 0.82); slowFrames = 0; fit(); }
+  }
+  window.__frameStats.ema = emaDt; window.__frameStats.glQ = glQ;
   if (running) {
     let t = (now - t0) / 1000;
     if (t > TL.duration + 1.5) { t0 = now; t = 0; nextKey = 0; nextChime = 0; }
