@@ -23,7 +23,8 @@
 </head>
 <body>
 <div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
-<div id="ui"><button id="replay">↻ Replay</button><button id="sound">♪ Sound: on</button></div>
+<audio id="bgm" src="bgm.mp3" preload="auto" loop playsinline webkit-playsinline></audio>
+<div id="ui"><button id="replay">↻ Replay</button><button id="sound">♪ Sound: off</button></div>
 <script>
 (function () {
 'use strict';
@@ -1230,93 +1231,69 @@ window.__renderFrame = (i, fps) => { curT = i / (fps || 30); render(curT); };
 window.__renderer = USE_GL ? 'webgl' : 'canvas2d';
 
 fit();
-// ------------------------------------------------------------------ audio (interactive only)
-const AudioFX = (() => {
-  let ac = null, master = null, enabled = true, padStarted = false;
-  function init() {
-    if (ac) return;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    ac = new AC();
-    master = ac.createGain(); master.gain.value = 0.8; master.connect(ac.destination);
+// ------------------------------------------------------------------ background music (bgm.mp3, extracted from the user's recording)
+const bgm = document.getElementById('bgm');
+const soundBtn = document.getElementById('sound');
+const BGM = (() => {
+  let userMuted = false;        // user explicitly pressed Sound to turn it off
+  let gestureFromPaused = false;
+  const audible = () => !bgm.paused && !bgm.muted && !bgm.ended;
+  function sync() { soundBtn.textContent = audible() ? '\u266a Sound: on' : '\u266a Sound: off'; }
+  function play() {
+    if (CAPTURE || userMuted) return;
+    try {
+      const p = bgm.play();
+      if (p && p.then) p.then(sync, sync); else sync();
+    } catch (e) { sync(); }
   }
-  function click(soft) {
-    if (!ac || !enabled) return;
-    const now = ac.currentTime;
-    const len = 0.035, buf = ac.createBuffer(1, Math.floor(ac.sampleRate * len), ac.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (d.length * 0.18));
-    const src = ac.createBufferSource(); src.buffer = buf;
-    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = soft ? 1800 : 2600 + Math.random() * 1200; bp.Q.value = 1.1;
-    const g = ac.createGain(); g.gain.value = soft ? 0.05 : 0.11;
-    src.connect(bp); bp.connect(g); g.connect(master); src.start(now);
-    const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = 170 + Math.random() * 40;
-    const og = ac.createGain(); og.gain.setValueAtTime(0.06, now); og.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
-    o.connect(og); og.connect(master); o.start(now); o.stop(now + 0.06);
+  function pause() { try { bgm.pause(); } catch (e) {} sync(); }
+  ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'error'].forEach((ev) => bgm.addEventListener(ev, sync));
+  // Any gesture anywhere on the page starts the music unless the user explicitly muted it.
+  // Note: on touch screens the browser grants "user activation" only at touchend, so a play() call made on
+  // pointerdown/touchstart is rejected; the click (which follows touchend) is where touch playback can start.
+  function gestureDown() {
+    gestureFromPaused = bgm.paused;
+    if (bgm.paused && !userMuted) play();
   }
-  function chime(freqs, gain = 0.12) {
-    if (!ac || !enabled) return;
-    const now = ac.currentTime;
-    freqs.forEach((f, i) => {
-      const t0 = now + i * 0.09;
-      [1, 2.76, 5.4].forEach((h, j) => {
-        const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = f * h;
-        const g = ac.createGain(); const amp = gain / (1 + j * 2.2);
-        g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(amp, t0 + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.8 / (1 + j * 0.5));
-        o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + 2.0);
-      });
-    });
+  function gestureClick(e) {
+    if (bgm.paused && !userMuted) play();
+    // clear after this click has been fully handled (button handler runs after window capture)
+    setTimeout(() => { gestureFromPaused = false; }, 0);
   }
-  function pad() {
-    if (!ac || padStarted) return; padStarted = true;
-    const g = ac.createGain(); g.gain.value = 0.0; g.connect(master);
-    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900; lp.connect(g);
-    [110, 164.81, 220, 277.18, 329.63].forEach((f, i) => {
-      const o = ac.createOscillator(); o.type = i % 2 ? 'triangle' : 'sine'; o.frequency.value = f; o.detune.value = (i - 2) * 4;
-      const og = ac.createGain(); og.gain.value = 0.18 / (1 + i * 0.3);
-      o.connect(og); og.connect(lp); o.start();
-    });
-    const lfo = ac.createOscillator(); lfo.frequency.value = 0.07; const lg = ac.createGain(); lg.gain.value = 0.012; lfo.connect(lg); lg.connect(g.gain); lfo.start();
-    g.gain.linearRampToValueAtTime(0.05, ac.currentTime + 3);
-    padGain = g;
+  if (!CAPTURE) {
+    window.addEventListener('pointerdown', gestureDown, true);
+    window.addEventListener('touchstart', (e) => { if (!window.PointerEvent) gestureDown(e); }, { capture: true, passive: true });
+    window.addEventListener('click', gestureClick, true);
+    window.addEventListener('keydown', (e) => { if (bgm.paused && !userMuted && e.key !== 'Tab') play(); }, true);
   }
-  let padGain = null;
-  return {
-    start() { if (CAPTURE) return; try { init(); if (ac && ac.state === 'suspended') ac.resume(); pad(); } catch (e) {} },
-    click, chime,
-    toggle() { enabled = !enabled; if (master) master.gain.value = enabled ? 0.8 : 0; return enabled; },
-    get enabled() { return enabled; }
-  };
+  soundBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    // If the music was paused when this tap began, this tap is the one that turns sound ON. Never pause it again.
+    if (gestureFromPaused) { gestureFromPaused = false; userMuted = false; if (bgm.paused) play(); sync(); return; }
+    if (audible()) { userMuted = true; pause(); }
+    else { userMuted = false; play(); }
+  });
+  function restartMusic() {
+    try { bgm.currentTime = 0; } catch (e) {}
+    if (!userMuted && bgm.paused) play();
+  }
+  sync();
+  if (!CAPTURE) play(); // try autoplay; if the browser blocks it the button stays "Sound: off" until the first tap
+  return { restartMusic, sync, get userMuted() { return userMuted; } };
 })();
-
-const CHIMES = [
-  { t: E.sky, f: [523.25, 659.25] },
-  { t: E.spark, f: [783.99] },
-  { t: E.ascend, f: [659.25, 783.99, 987.77] },
-  { t: E.bloom, f: [880, 1108.73, 1318.5] },
-  { t: E.sculpt, f: [587.33, 739.99] },
-  { t: E.sculptEnd, f: [987.77, 1174.66] },
-  { t: E.drape, f: [698.46, 880] },
-  { t: E.crown, f: [1046.5, 1318.5, 1567.98] },
-  { t: E.wishText, f: [783.99, 987.77, 1174.66, 1567.98] },
-];
+window.__bgm = bgm;
 
 // ------------------------------------------------------------------ realtime playback
 const FREEZE = params.has('t') ? parseFloat(params.get('t')) : NaN;
 let t0 = performance.now(), lastT = 0, nextKey = 0, nextChime = 0, running = !CAPTURE && !Number.isFinite(FREEZE);
 if (Number.isFinite(FREEZE)) curT = FREEZE;
-function restart() { t0 = performance.now(); lastT = 0; nextKey = 0; nextChime = 0; AudioFX.start(); }
+function restart() { t0 = performance.now(); lastT = 0; nextKey = 0; nextChime = 0; BGM.restartMusic(); }
 document.getElementById('replay').addEventListener('click', restart);
-document.getElementById('sound').addEventListener('click', (e) => { AudioFX.start(); const on = AudioFX.toggle(); e.target.textContent = '♪ Sound: ' + (on ? 'on' : 'off'); });
-function unlockAudio() { try { AudioFX.start(); } catch (e) {} }
-['pointerdown', 'touchstart', 'touchend', 'click'].forEach((ev) => addEventListener(ev, unlockAudio, { passive: true }));
 
 function loop(now) {
   if (running) {
     let t = (now - t0) / 1000;
     if (t > TL.duration + 1.5) { t0 = now; t = 0; nextKey = 0; nextChime = 0; }
-    while (nextKey < TL.keys.length && TL.keys[nextKey].t <= t) { AudioFX.click(TL.keys[nextKey].ch === ' '); nextKey++; }
-    while (nextChime < CHIMES.length && CHIMES[nextChime].t <= t) { AudioFX.chime(CHIMES[nextChime].f); nextChime++; }
     render(t);
   }
   requestAnimationFrame(loop);
