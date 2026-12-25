@@ -19,9 +19,101 @@
   #ui { right: max(18px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); }
   #ui button { background: rgba(8, 18, 38, 0.55); color: #cfe8ff; border: 1px solid rgba(125, 232, 255, 0.28); border-radius: 999px; padding: 5px 12px; font: 12px 'JetBrains Mono', Consolas, monospace; letter-spacing: .04em; cursor: pointer; backdrop-filter: blur(4px); }
   #ui button:hover { border-color: rgba(255, 217, 125, 0.6); color: #ffd97d; }
+
+  /* ---- opening overlay: tap to light the tree & start the music together ---- */
+  #intro { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; cursor: pointer;
+    background: radial-gradient(ellipse at 50% 42%, rgba(4, 9, 22, 0.88) 0%, rgba(3, 7, 18, 0.91) 55%, rgba(2, 5, 14, 0.94) 100%);
+    -webkit-backdrop-filter: blur(6px) saturate(1.05); backdrop-filter: blur(6px) saturate(1.05);
+    opacity: 1; transition: opacity 0.65s ease; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+    -webkit-user-select: none; user-select: none; }
+  #intro.hide { opacity: 0; }
+  #intro.gone { display: none !important; }
+  body.capture #intro, body.freeze #intro { display: none !important; }
+  .intro-inner { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 24px; transform: translateY(-2vh);
+    animation: introRise 1.1s cubic-bezier(.2,.7,.2,1) both; }
+  .intro-star { position: relative; width: 132px; height: 132px; margin-bottom: 26px; display: flex; align-items: center; justify-content: center; }
+  .intro-star .halo { position: absolute; inset: -34px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 214, 120, 0.42) 0%, rgba(255, 196, 92, 0.16) 34%, rgba(125, 200, 255, 0.06) 58%, rgba(0,0,0,0) 72%);
+    animation: introBreathe 3.2s ease-in-out infinite; }
+  .intro-star .ring { position: absolute; inset: 6px; border-radius: 50%; border: 1px solid rgba(255, 222, 150, 0.22);
+    box-shadow: 0 0 18px rgba(255, 210, 120, 0.12), inset 0 0 18px rgba(255, 210, 120, 0.08); animation: introBreathe 3.2s ease-in-out infinite; }
+  .intro-star svg { position: relative; width: 92px; height: 92px; overflow: visible;
+    filter: drop-shadow(0 0 6px rgba(255, 226, 150, 0.95)) drop-shadow(0 0 18px rgba(255, 196, 90, 0.55)) drop-shadow(0 0 40px rgba(255, 180, 70, 0.28)); }
+  .intro-eyebrow { font: 500 12px 'Cormorant Garamond', 'Noto Serif', Georgia, 'Times New Roman', serif; letter-spacing: 0.42em; text-indent: 0.42em;
+    color: rgba(190, 222, 255, 0.78); margin-bottom: 22px; text-shadow: 0 0 10px rgba(125, 200, 255, 0.35); }
+  .intro-pill { position: relative; padding: 13px 34px; border-radius: 999px; border: 1px solid rgba(255, 217, 125, 0.55);
+    background: linear-gradient(180deg, rgba(255, 222, 150, 0.10), rgba(255, 200, 110, 0.04));
+    color: #fff2cf; font: 500 19px 'Noto Serif SC', 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif; letter-spacing: 0.22em; text-indent: 0.22em;
+    box-shadow: 0 0 22px rgba(255, 205, 110, 0.18), inset 0 0 16px rgba(255, 217, 125, 0.08);
+    text-shadow: 0 0 12px rgba(255, 217, 125, 0.65), 0 0 28px rgba(255, 190, 90, 0.35);
+    animation: introPill 2.6s ease-in-out infinite; }
+  .intro-hint { margin-top: 18px; font: 400 12px 'Noto Sans SC', 'PingFang SC', 'Noto Sans CJK SC', sans-serif; letter-spacing: 0.14em; text-indent: 0.14em;
+    color: rgba(200, 214, 236, 0.55); }
+  .intro-line { width: 64px; height: 1px; margin: 0 0 22px; background: linear-gradient(90deg, rgba(255,217,125,0), rgba(255,217,125,0.55), rgba(255,217,125,0)); }
+  @keyframes introBreathe { 0%, 100% { transform: scale(0.92); opacity: 0.7; } 50% { transform: scale(1.08); opacity: 1; } }
+  @keyframes introPill { 0%, 100% { box-shadow: 0 0 18px rgba(255, 205, 110, 0.14), inset 0 0 16px rgba(255, 217, 125, 0.06); border-color: rgba(255, 217, 125, 0.45); }
+    50% { box-shadow: 0 0 34px rgba(255, 205, 110, 0.32), inset 0 0 20px rgba(255, 217, 125, 0.12); border-color: rgba(255, 226, 160, 0.8); } }
+  @keyframes introRise { from { opacity: 0; transform: translateY(calc(-2vh + 14px)); } to { opacity: 1; transform: translateY(-2vh); } }
+  @media (min-width: 900px) and (orientation: landscape) {
+    .intro-star { width: 156px; height: 156px; margin-bottom: 30px; }
+    .intro-star svg { width: 110px; height: 110px; }
+    .intro-pill { font-size: 22px; padding: 15px 42px; }
+    .intro-eyebrow { font-size: 13px; }
+    .intro-hint { font-size: 13px; }
+  }
+  @media (max-height: 520px) and (orientation: landscape) {
+    .intro-star { width: 92px; height: 92px; margin-bottom: 12px; }
+    .intro-star svg { width: 66px; height: 66px; }
+    .intro-eyebrow { margin-bottom: 12px; }
+    .intro-line { margin-bottom: 12px; }
+    .intro-hint { margin-top: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .intro-star .halo, .intro-star .ring, .intro-pill, .intro-inner { animation: none; } }
+  /* hide Replay / Sound until the experience has started */
+  body.intro-pending #ui { opacity: 0 !important; pointer-events: none !important; }
+  body.started #ui { transition: opacity 0.9s ease 0.35s; }
 </style>
 </head>
 <body>
+<div id="intro" role="button" aria-label="轻触点亮圣诞树">
+  <div class="intro-inner">
+    <div class="intro-star" aria-hidden="true">
+      <div class="halo"></div><div class="ring"></div>
+      <svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="introStarG" cx="50%" cy="45%" r="60%">
+            <stop offset="0%" stop-color="#fffbea"/>
+            <stop offset="45%" stop-color="#ffe6a6"/>
+            <stop offset="100%" stop-color="#f2b84b"/>
+          </radialGradient>
+          <linearGradient id="introRayG" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#fff3cf" stop-opacity="0.0"/>
+            <stop offset="50%" stop-color="#fff3cf" stop-opacity="0.55"/>
+            <stop offset="100%" stop-color="#fff3cf" stop-opacity="0.0"/>
+          </linearGradient>
+        </defs>
+        <rect x="59.4" y="-4" width="1.2" height="128" fill="url(#introRayG)"/>
+        <rect x="59.4" y="-4" width="1.2" height="128" fill="url(#introRayG)" transform="rotate(90 60 60)"/>
+        <polygon points="60.00,14.00 67.08,42.91 92.53,27.47 77.09,52.92 106.00,60.00 77.09,67.08 92.53,92.53 67.08,77.09 60.00,106.00 52.92,77.09 27.47,92.53 42.91,67.08 14.00,60.00 42.91,52.92 27.47,27.47 52.92,42.91" fill="url(#introStarG)" stroke="#fff4d2" stroke-width="1.1" stroke-linejoin="round"/>
+        <polygon points="60.00,38.00 63.37,51.87 75.56,44.44 68.13,56.63 82.00,60.00 68.13,63.37 75.56,75.56 63.37,68.13 60.00,82.00 56.63,68.13 44.44,75.56 51.87,63.37 38.00,60.00 51.87,56.63 44.44,44.44 56.63,51.87" fill="#fffdf3" opacity="0.85"/>
+        <circle cx="60" cy="60" r="3.2" fill="#ffffff"/>
+      </svg>
+    </div>
+    <div class="intro-eyebrow">DEC 25 · SILENT NIGHT</div>
+    <div class="intro-line"></div>
+    <div class="intro-pill">轻触点亮圣诞树</div>
+    <div class="intro-hint">点击屏幕任意位置 · 开启星光与音乐</div>
+  </div>
+</div>
+<script>
+(function () {
+  var p = new URLSearchParams(location.search);
+  var frozen = p.has('t') && isFinite(parseFloat(p.get('t')));
+  if (p.get('capture') === '1') document.body.classList.add('capture');
+  else if (frozen) document.body.classList.add('freeze');
+  else document.body.classList.add('intro-pending');
+})();
+</script>
 <div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
 <audio id="bgm" src="bgm.mp3?v=7" preload="auto" loop playsinline webkit-playsinline></audio>
 <div id="ui"><button id="replay">↻ Replay</button><button id="sound">♪ 轻触开声</button></div>
@@ -1229,8 +1321,12 @@ window.__duration = TL.duration;
 window.__setTime = (s) => { curT = s; render(s); };
 window.__renderFrame = (i, fps) => { curT = i / (fps || 30); render(curT); };
 window.__renderer = USE_GL ? 'webgl' : 'canvas2d';
+window.__curT = () => curT;
 
 fit();
+// opening overlay is shown unless this is a deterministic capture (?capture=1) or a frozen frame (?t=...)
+const FREEZE = params.has('t') ? parseFloat(params.get('t')) : NaN;
+let introPending = !CAPTURE && !Number.isFinite(FREEZE);
 // ------------------------------------------------------------------ background music (bgm.mp3, extracted from the user's recording)
 const bgm = document.getElementById('bgm');
 const soundBtn = document.getElementById('sound');
@@ -1256,6 +1352,7 @@ const BGM = (() => {
   // and taps on a canvas do not always produce a click. So play() is also called synchronously inside touchend.
   let clearTimer = 0;
   function gestureDown() {
+    if (introPending) return;
     if (clearTimer) { clearTimeout(clearTimer); clearTimer = 0; }
     gestureFromPaused = bgm.paused;
     if (bgm.paused && !userMuted) play(); // works on desktop mouse; may be rejected on touch, touchend retries
@@ -1267,10 +1364,12 @@ const BGM = (() => {
     clearTimer = setTimeout(() => { gestureFromPaused = false; clearTimer = 0; }, 350);
   }
   function gestureUp() {
+    if (introPending) return;
     if (bgm.paused && !userMuted) play();
     scheduleClear();
   }
   function gestureClick() {
+    if (introPending) return;
     if (bgm.paused && !userMuted) play();
     scheduleClear();
   }
@@ -1279,15 +1378,16 @@ const BGM = (() => {
     window.addEventListener('touchstart', gestureDown, { capture: true, passive: true });
     window.addEventListener('touchend', gestureUp, { capture: true, passive: true });
     window.addEventListener('click', gestureClick, true);
-    window.addEventListener('keydown', (e) => { if (bgm.paused && !userMuted && e.key !== 'Tab') play(); }, true);
+    window.addEventListener('keydown', (e) => { if (introPending) return; if (bgm.paused && !userMuted && e.key !== 'Tab') play(); }, true);
     // WeChat (incl. iOS WeChat) allows autoplay once its JS bridge is ready.
-    document.addEventListener('WeixinJSBridgeReady', () => { if (!userMuted && bgm.paused) play(); }, false);
+    document.addEventListener('WeixinJSBridgeReady', () => { if (introPending) return; if (!userMuted && bgm.paused) play(); }, false);
     if (typeof window.WeixinJSBridge !== 'undefined') {
-      try { window.WeixinJSBridge.invoke('getNetworkType', {}, () => { if (!userMuted && bgm.paused) play(); }); } catch (e) {}
+      try { window.WeixinJSBridge.invoke('getNetworkType', {}, () => { if (introPending) return; if (!userMuted && bgm.paused) play(); }); } catch (e) {}
     }
   }
   soundBtn.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (introPending) return;
     // If the music was paused when this tap began, this tap is the one that turns sound ON. Never pause it again.
     if (gestureFromPaused) { gestureFromPaused = false; userMuted = false; if (bgm.paused) play(); sync(); return; }
     if (audible()) { userMuted = true; pause(); }
@@ -1298,22 +1398,59 @@ const BGM = (() => {
     if (!userMuted && bgm.paused) play();
   }
   sync();
-  if (!CAPTURE) play(); // try autoplay; if the browser blocks it the button stays "Sound: off" until the first tap
-  return { restartMusic, sync, get userMuted() { return userMuted; } };
+  if (!CAPTURE && !introPending) play(); // with the opening overlay, music starts on the tap instead; if the browser blocks it the button stays "Sound: off" until the first tap
+  function startMusic() {
+    userMuted = false;
+    try { bgm.currentTime = 0; } catch (e) {}
+    try { const p = bgm.play(); if (p && p.then) p.then(sync, sync); else sync(); } catch (e) { sync(); }
+  }
+  return { restartMusic, sync, startMusic, get userMuted() { return userMuted; } };
 })();
 window.__bgm = bgm;
 
 // ------------------------------------------------------------------ realtime playback
-const FREEZE = params.has('t') ? parseFloat(params.get('t')) : NaN;
-let t0 = performance.now(), lastT = 0, nextKey = 0, nextChime = 0, running = !CAPTURE && !Number.isFinite(FREEZE);
+let t0 = performance.now(), lastT = 0, nextKey = 0, nextChime = 0, running = !CAPTURE && !Number.isFinite(FREEZE) && !introPending;
 if (Number.isFinite(FREEZE)) curT = FREEZE;
 function restart() { t0 = performance.now(); lastT = 0; nextKey = 0; nextChime = 0; BGM.restartMusic(); }
 document.getElementById('replay').addEventListener('click', restart);
+
+// ------------------------------------------------------------------ opening overlay: one tap lights the tree and starts the music from t = 0
+(function () {
+  const intro = document.getElementById('intro');
+  if (!intro) return;
+  if (!introPending) { intro.classList.add('gone'); return; }
+  let started = false;
+  let startStamp = -1e9;
+  function begin(e) {
+    if (started) return;
+    started = true;
+    startStamp = performance.now();
+    introPending = false;
+    // Called synchronously inside touchend / click, so iOS Safari & WeChat WKWebView grant audio playback.
+    BGM.startMusic();
+    t0 = performance.now(); lastT = 0; nextKey = 0; nextChime = 0; curT = 0;
+    running = true;
+    render(0);
+    document.body.classList.remove('intro-pending');
+    document.body.classList.add('started');
+    intro.classList.add('hide');
+    // keep the (now transparent) overlay catching events briefly so the click synthesized after touchend
+    // can never land on the Sound button underneath
+    setTimeout(() => { intro.style.pointerEvents = 'none'; }, 450);
+    setTimeout(() => { intro.classList.add('gone'); }, 750);
+  }
+  intro.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); begin(e); }, { passive: false });
+  intro.addEventListener('click', begin);
+  intro.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') begin(e); });
+  window.addEventListener('keydown', (e) => { if (!started && (e.key === 'Enter' || e.key === ' ')) begin(e); });
+  window.__introStarted = () => started;
+})();
 
 function loop(now) {
   if (running) {
     let t = (now - t0) / 1000;
     if (t > TL.duration + 1.5) { t0 = now; t = 0; nextKey = 0; nextChime = 0; }
+    curT = t;
     render(t);
   }
   requestAnimationFrame(loop);
