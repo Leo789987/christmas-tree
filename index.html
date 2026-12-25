@@ -121,6 +121,7 @@
 <script>
 (function () {
 'use strict';
+const __initStart = performance.now();
 // ------------------------------------------------------------------ setup (logical 1920x1080 design space)
 let W = 1920, H = 1080, K = 1.5;
 let PORTRAIT = false;
@@ -1161,6 +1162,8 @@ const bokeh = (() => {
 })();
 let RSg = 1, glQ = 1;
 let GPU = null;
+let deferGPU = USE_GL && !CAPTURE && !params.has('t');
+function initGPU() {
 try { GPU = (() => {
   if (!USE_GL) return null;
   const pk = (c) => c[0] * 65536 + c[1] * 256 + c[2];
@@ -1628,25 +1631,45 @@ void main() {
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s));
     return s;
   }
+  // shaders are submitted for all programs first and only checked afterwards, so the driver can compile them in parallel
+  const fsCache = {}, pending = [];
+  function shader(type, src) {
+    const key = type + src;
+    if (fsCache[key]) return fsCache[key];
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    return (fsCache[key] = s);
+  }
   function program(vs, fs) {
     const p = gl.createProgram();
-    gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    const a = shader(gl.VERTEX_SHADER, vs), b = shader(gl.FRAGMENT_SHADER, fs);
+    gl.attachShader(p, a); gl.attachShader(p, b);
     ['aP', 'aQ', 'aR', 'aS', 'aT'].forEach((n, i) => gl.bindAttribLocation(p, i, n));
     gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
-    const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-    for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); u[info.name] = gl.getUniformLocation(p, info.name); }
-    return { p, u };
+    const pr = { p, u: {}, a, b };
+    pending.push(pr);
+    return pr;
+  }
+  function finalizePrograms() {
+    for (const pr of pending) {
+      if (!gl.getProgramParameter(pr.p, gl.LINK_STATUS)) {
+        const info = (gl.getShaderInfoLog(pr.a) || '') + (gl.getShaderInfoLog(pr.b) || '') + (gl.getProgramInfoLog(pr.p) || '');
+        throw new Error('shader/link: ' + info);
+      }
+      const n = gl.getProgramParameter(pr.p, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(pr.p, i); pr.u[info.name] = gl.getUniformLocation(pr.p, info.name); }
+    }
   }
   const G = {};
   let total = 0;
   function group(name, fill) {
-    const arr = [];
+    let cap = 4096, arr = new Float32Array(cap * 20), n = 0;
+    const put = (o, X) => { if (X) { const L = Math.min(4, X.length); for (let i = 0; i < L; i++) arr[o + i] = X[i]; } };
     const v = (A, B, Cc, D, Ee) => {
-      for (const X of [A, B, Cc, D, Ee]) { for (let i = 0; i < 4; i++) arr.push(X && X[i] !== undefined ? X[i] : 0); }
+      if (n >= cap) { const nb = new Float32Array(cap * 2 * 20); nb.set(arr); arr = nb; cap *= 2; }
+      const o = n * 20; put(o, A); put(o + 4, B); put(o + 8, Cc); put(o + 12, D); put(o + 16, Ee); n++;
     };
     fill(v);
-    const data = new Float32Array(arr);
+    const data = arr.subarray(0, n * 20);
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     G[name] = { pr: program(HDR + VS[name], FS_PT), buf, n: data.length / 20 };
     total += data.length / 20;
@@ -1726,6 +1749,7 @@ void main() {
   group('embers', (v) => { for (const e of embers) v([e.a, e.spread, e.vy, e.seed], [e.ph, e.fl, e.size, pk(e.col)]); });
 
   const PBG = program(VS_Q, FS_BG), PPOST = program(VS_Q, FS_POST), PFX = program(VS_FX, FS_FX);
+  finalizePrograms();
   const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
@@ -1901,11 +1925,15 @@ void main() {
     return fade;
   }
   return { frame, get vertices() { return total; }, maxPt };
-})(); } catch (e) { window.__gpuError = String((e && e.message) || e); console.error(e); GPU = null; USE_GL = false; glCanvas.style.display = 'none'; }
+})(); } catch (e) { window.__gpuError = String((e && e.message) || e); console.error(e); GPU = null; USE_GL = false; glCanvas.style.display = 'none'; canvas.style.opacity = '1'; }
+window.__particleCount = GPU ? GPU.vertices : 0;
+window.__renderer = USE_GL ? 'webgl-gpu' : 'canvas2d';
+}
+// with the opening overlay up, build the GPU scene right after first paint so the splash shows sooner
+if (deferGPU) setTimeout(() => { deferGPU = false; if (!GPU && USE_GL) initGPU(); ovKey = ''; render(curT); }, 30);
 if (USE_GL) glCanvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); USE_GL = false; glCanvas.style.display = 'none'; canvas.style.opacity = '1'; window.__renderer = 'canvas2d'; render(curT); }, false);
 window.__dbg = { project: (x, y, z) => project(x, y, z), cam: () => ({ CX, CY, FOCAL, W, H, PS, BG, cosY, sinY, cosP, sinP, gw: glCanvas.width, gh: glCanvas.height, cw: canvas.width, ch: canvas.height }), gl: () => gl };
 window.__glCheck = () => (gl && USE_GL ? gl.getError() : -1);
-window.__particleCount = GPU ? GPU.vertices : 0;
 
 // spark ignition state shared by both renderers
 function sparkState(t) {
@@ -1951,6 +1979,7 @@ function drawOverlay(t, fade) {
 
 function render(t) {
   t = Math.max(0, t);
+  if (USE_GL && !GPU) { if (deferGPU) return; initGPU(); }
   if (USE_GL && GPU) {
     setCamera(t);
     const fade = GPU.frame(t);
@@ -2092,6 +2121,7 @@ window.__renderer = USE_GL ? 'webgl-gpu' : 'canvas2d';
 window.__curT = () => curT;
 
 fit();
+window.__initMs = Math.round(performance.now() - __initStart);
 // opening overlay is shown unless this is a deterministic capture (?capture=1) or a frozen frame (?t=...)
 const FREEZE = params.has('t') ? parseFloat(params.get('t')) : NaN;
 let introPending = !CAPTURE && !Number.isFinite(FREEZE);
@@ -2108,12 +2138,18 @@ const BGM = (() => {
   }
   function play() {
     if (CAPTURE || userMuted) return;
+    ensureSrc();
     try {
       const p = bgm.play();
       if (p && p.then) p.then(sync, sync); else sync();
     } catch (e) { sync(); }
   }
   function pause() { try { bgm.pause(); } catch (e) {} sync(); }
+  // if the first fetch of the track failed (flaky network / busy startup), re-arm the element before playing
+  function ensureSrc() { if (bgm.error || bgm.networkState === 3) { try { bgm.load(); } catch (e) {} } }
+  let reloads = 0;
+  bgm.addEventListener('error', () => { if (reloads++ < 3) setTimeout(() => { if (bgm.error || bgm.networkState === 3) { try { bgm.load(); } catch (e) {} } }, 400 * reloads); });
+  if (bgm.networkState === 3) setTimeout(ensureSrc, 300);
   ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'error'].forEach((ev) => bgm.addEventListener(ev, sync));
   // Any gesture anywhere on the page starts the music unless the user explicitly muted it.
   // iOS Safari grants user activation for media playback at touchend (and click), not at touchstart/pointerdown,
@@ -2169,6 +2205,7 @@ const BGM = (() => {
   if (!CAPTURE && !introPending) play(); // with the opening overlay, music starts on the tap instead; if the browser blocks it the button stays "Sound: off" until the first tap
   function startMusic() {
     userMuted = false;
+    ensureSrc();
     try { bgm.currentTime = 0; } catch (e) {}
     try { const p = bgm.play(); if (p && p.then) p.then(sync, sync); else sync(); } catch (e) { sync(); }
   }
