@@ -6,7 +6,7 @@
 <title>Silent Night · Vibecoding Christmas Tree</title>
 <style>
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #02040d; overflow: hidden; }
-  #stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  #stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); cursor: pointer; }
   canvas { display: block; width: 100%; height: 100%; }
   #ui { position: fixed; right: 18px; bottom: 16px; display: flex; gap: 8px; opacity: 0; transition: opacity .35s ease; font-family: 'JetBrains Mono', Consolas, monospace; }
   body:hover #ui { opacity: 0.85; }
@@ -23,8 +23,8 @@
 </head>
 <body>
 <div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
-<audio id="bgm" src="bgm.mp3" preload="auto" loop playsinline webkit-playsinline></audio>
-<div id="ui"><button id="replay">↻ Replay</button><button id="sound">♪ Sound: off</button></div>
+<audio id="bgm" src="bgm.mp3?v=7" preload="auto" loop playsinline webkit-playsinline></audio>
+<div id="ui"><button id="replay">↻ Replay</button><button id="sound">♪ 轻触开声</button></div>
 <script>
 (function () {
 'use strict';
@@ -1238,7 +1238,10 @@ const BGM = (() => {
   let userMuted = false;        // user explicitly pressed Sound to turn it off
   let gestureFromPaused = false;
   const audible = () => !bgm.paused && !bgm.muted && !bgm.ended;
-  function sync() { soundBtn.textContent = audible() ? '\u266a Sound: on' : '\u266a Sound: off'; }
+  function sync() {
+    // playing -> on; explicitly muted by the user -> off; blocked/paused otherwise -> hint to tap
+    soundBtn.textContent = audible() ? '\u266a Sound: on' : (userMuted ? '\u266a Sound: off' : '\u266a \u8f7b\u89e6\u5f00\u58f0');
+  }
   function play() {
     if (CAPTURE || userMuted) return;
     try {
@@ -1249,22 +1252,39 @@ const BGM = (() => {
   function pause() { try { bgm.pause(); } catch (e) {} sync(); }
   ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'error'].forEach((ev) => bgm.addEventListener(ev, sync));
   // Any gesture anywhere on the page starts the music unless the user explicitly muted it.
-  // Note: on touch screens the browser grants "user activation" only at touchend, so a play() call made on
-  // pointerdown/touchstart is rejected; the click (which follows touchend) is where touch playback can start.
+  // iOS Safari grants user activation for media playback at touchend (and click), not at touchstart/pointerdown,
+  // and taps on a canvas do not always produce a click. So play() is also called synchronously inside touchend.
+  let clearTimer = 0;
   function gestureDown() {
+    if (clearTimer) { clearTimeout(clearTimer); clearTimer = 0; }
     gestureFromPaused = bgm.paused;
-    if (bgm.paused && !userMuted) play();
+    if (bgm.paused && !userMuted) play(); // works on desktop mouse; may be rejected on touch, touchend retries
   }
-  function gestureClick(e) {
+  function scheduleClear() {
+    // keep gestureFromPaused valid through the click that follows touchend, so the Sound button
+    // handler can tell that this tap began while the music was paused
+    if (clearTimer) clearTimeout(clearTimer);
+    clearTimer = setTimeout(() => { gestureFromPaused = false; clearTimer = 0; }, 350);
+  }
+  function gestureUp() {
     if (bgm.paused && !userMuted) play();
-    // clear after this click has been fully handled (button handler runs after window capture)
-    setTimeout(() => { gestureFromPaused = false; }, 0);
+    scheduleClear();
+  }
+  function gestureClick() {
+    if (bgm.paused && !userMuted) play();
+    scheduleClear();
   }
   if (!CAPTURE) {
     window.addEventListener('pointerdown', gestureDown, true);
-    window.addEventListener('touchstart', (e) => { if (!window.PointerEvent) gestureDown(e); }, { capture: true, passive: true });
+    window.addEventListener('touchstart', gestureDown, { capture: true, passive: true });
+    window.addEventListener('touchend', gestureUp, { capture: true, passive: true });
     window.addEventListener('click', gestureClick, true);
     window.addEventListener('keydown', (e) => { if (bgm.paused && !userMuted && e.key !== 'Tab') play(); }, true);
+    // WeChat (incl. iOS WeChat) allows autoplay once its JS bridge is ready.
+    document.addEventListener('WeixinJSBridgeReady', () => { if (!userMuted && bgm.paused) play(); }, false);
+    if (typeof window.WeixinJSBridge !== 'undefined') {
+      try { window.WeixinJSBridge.invoke('getNetworkType', {}, () => { if (!userMuted && bgm.paused) play(); }); } catch (e) {}
+    }
   }
   soundBtn.addEventListener('click', (e) => {
     e.stopPropagation();
