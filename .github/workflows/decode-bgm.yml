@@ -1,0 +1,31 @@
+name: decode-bgm
+on:
+  push:
+    branches: [main]
+    paths:
+      - bgm.mp3.b64
+      - .github/workflows/decode-bgm.yml
+permissions:
+  contents: write
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decode mp3
+        run: base64 -d bgm.mp3.b64 > bgm.mp3 && ls -l bgm.mp3 && sha256sum bgm.mp3
+      - name: Commit decoded audio
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bgm.mp3
+          git diff --cached --quiet || git commit -m "Add decoded bgm.mp3"
+          git push origin HEAD:main
+          git fetch origin gh-pages
+          git checkout -B gh-pages origin/gh-pages
+          git checkout origin/main -- bgm.mp3
+          git add bgm.mp3
+          git diff --cached --quiet || git commit -m "Add decoded bgm.mp3"
+          git push origin HEAD:gh-pages
